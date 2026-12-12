@@ -7,6 +7,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = SpotifyDeco
 SpotifyDeco_FILES = Tweak.x SPDMedia.m SPDLyrics.m SPDOverlay.m
 SpotifyDeco_FRAMEWORKS = UIKit Foundation MediaPlayer QuartzCore
-SpotifyDeco_CFLAGS = -fobjc-arc -Os -Wno-deprecated-declarations
+SpotifyDeco_USE_MODULES = 0
+SpotifyDeco_CFLAGS = -fobjc-arc -Os -Wno-deprecated-declarations -Wno-deprecated-module-dot-map -fno-modules
 
 include $(THEOS_MAKE_PATH)/tweak.mk
