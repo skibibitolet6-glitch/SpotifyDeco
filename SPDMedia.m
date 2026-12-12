@@ -6,7 +6,6 @@
 NSString *const SPDTrackChangedNotification = @"SPDTrackChanged";
 NSString *const SPDStateChangedNotification = @"SPDStateChanged";
 
-// MediaRemote (private): lenh dieu khien gui toi app dang phat (chinh Spotify).
 typedef BOOL (*SPDSendCmd)(uint32_t cmd, id userInfo);
 static SPDSendCmd sSend;
 enum { kCmdToggle = 2, kCmdNext = 4, kCmdPrev = 5, kCmdSeek = 24 };
@@ -40,7 +39,55 @@ enum { kCmdToggle = 2, kCmdNext = 4, kCmdPrev = 5, kCmdSeek = 24 };
 - (UIImage *)artFrom:(NSDictionary *)i {
     id a = i[MPMediaItemPropertyArtwork];
     if (![a isKindOfClass:[MPMediaItemArtwork class]]) return nil;
-    return [(MPMediaItemArtwork *)a imageWithSize:CGSizeMake(300, 300)];
+    MPMediaItemArtwork *m = a;
+    UIImage *img = nil;
+    CGSize bs = m.bounds.size;
+    if (bs.width > 1 && bs.height > 1) img = [m imageWithSize:bs];
+    if (!img) img = [m imageWithSize:CGSizeMake(300, 300)];
+    return img;
+}
+
+// Neu Spotify khong cung cap artwork qua NowPlaying -> tim anh bia qua iTunes Search (chi 1 request / bai).
+- (void)scheduleArtFallback:(NSString *)key {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (![self->_key isEqualToString:key] || self.artwork || !self.title.length) return;
+        [self fetchArt:key];
+    });
+}
+
+- (void)fetchArt:(NSString *)key {
+    static NSURLSession *s; static dispatch_once_t o;
+    dispatch_once(&o, ^{ s = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]]; });
+    NSURLComponents *c = [NSURLComponents componentsWithString:@"https://itunes.apple.com/search"];
+    c.queryItems = @[ [NSURLQueryItem queryItemWithName:@"term" value:[NSString stringWithFormat:@"%@ %@", self.artist, self.title]],
+                      [NSURLQueryItem queryItemWithName:@"media" value:@"music"],
+                      [NSURLQueryItem queryItemWithName:@"entity" value:@"song"],
+                      [NSURLQueryItem queryItemWithName:@"limit" value:@"1"] ];
+    [[s dataTaskWithURL:c.URL completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        if (!d.length) return;
+        id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        NSArray *res = [j isKindOfClass:[NSDictionary class]] ? j[@"results"] : nil;
+        NSString *u = nil;
+        if ([res isKindOfClass:[NSArray class]]) {
+            for (id o in res) {
+                if ([o isKindOfClass:[NSDictionary class]] && [o[@"artworkUrl100"] isKindOfClass:[NSString class]]) { u = o[@"artworkUrl100"]; break; }
+            }
+        }
+        if (!u) return;
+        u = [u stringByReplacingOccurrencesOfString:@"100x100" withString:@"600x600"];
+        NSURL *url = [NSURL URLWithString:u];
+        if (!url) return;
+        [[s dataTaskWithURL:url completionHandler:^(NSData *d2, NSURLResponse *r2, NSError *e2) {
+            UIImage *img = d2.length ? [UIImage imageWithData:d2] : nil;
+            if (!img) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([self->_key isEqualToString:key] && !self.artwork) {
+                    self.artwork = img;
+                    [self post:SPDStateChangedNotification];
+                }
+            });
+        }] resume];
+    }] resume];
 }
 
 - (void)post:(NSString *)n {
@@ -73,9 +120,10 @@ enum { kCmdToggle = 2, kCmdNext = 4, kCmdPrev = 5, kCmdSeek = 24 };
         _key = key;
         self.title = t; self.artist = a; self.album = al;
         self.artwork = [self artFrom:i];
+        if (!self.artwork) [self scheduleArtFallback:key];
         [self post:SPDTrackChangedNotification];
     } else if (!self.artwork) {
-        self.artwork = [self artFrom:i];   // Spotify hay set artwork tre
+        self.artwork = [self artFrom:i];
     }
     [self post:SPDStateChangedNotification];
 }

@@ -1,9 +1,10 @@
 #import "SPDOverlay.h"
 #import "SPDMedia.h"
 #import "SPDLyrics.h"
+#import <QuartzCore/QuartzCore.h>
 
 #define SPD_GREEN [UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]
-#define SPD_FONT  [UIFont systemFontOfSize:18]
+#define SPD_FONT  [UIFont systemFontOfSize:20]
 
 #pragma mark - Helpers
 
@@ -12,7 +13,6 @@ static NSString *SPDFmt(NSTimeInterval t) {
     return [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
 }
 
-// Ve icon 1 lan (tranh phu thuoc font/emoji tren iOS 9). kind: 0 play, 1 pause, 2 prev, 3 next
 static UIImage *SPDIcon(int kind, CGFloat s) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(s, s), NO, 0);
     UIBezierPath *p = [UIBezierPath bezierPath];
@@ -42,7 +42,6 @@ static UIImage *SPDIcon(int kind, CGFloat s) {
     return [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
-// Bo goc anh bia 1 lan (khong dung masksToBounds -> khong offscreen render moi frame)
 static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
     [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side) cornerRadius:r] addClip];
@@ -60,7 +59,6 @@ static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r) {
     return o;
 }
 
-// Dong cuoi cung co time <= t (binary search)
 static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     NSInteger lo = 0, hi = (NSInteger)l.count - 1, r = -1;
     while (lo <= hi) {
@@ -68,6 +66,45 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
         if (((SPDLine *)l[mid]).time <= t) { r = mid; lo = mid + 1; } else hi = mid - 1;
     }
     return r;
+}
+
+// Mau chu dao cua anh bia (ambient): thu nho ve 8x8 roi lay trung binh co trong so theo do bao hoa.
+static UIColor *SPDDominant(UIImage *img) {
+    if (!img.CGImage) return nil;
+    enum { N = 8 };
+    uint8_t px[N * N * 4];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(px, N, N, 8, N * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!c) return nil;
+    CGContextDrawImage(c, CGRectMake(0, 0, N, N), img.CGImage);
+    CGContextRelease(c);
+    double r = 0, g = 0, b = 0, ws = 0;
+    for (int i = 0; i < N * N; i++) {
+        double R = px[i * 4] / 255.0, G = px[i * 4 + 1] / 255.0, B = px[i * 4 + 2] / 255.0;
+        double mx = MAX(R, MAX(G, B)), mn = MIN(R, MIN(G, B));
+        double sat = mx > 0 ? (mx - mn) / mx : 0;
+        double w = 0.05 + sat * mx;
+        r += R * w; g += G * w; b += B * w; ws += w;
+    }
+    return [UIColor colorWithRed:r / ws green:g / ws blue:b / ws alpha:1];
+}
+
+static UIColor *SPDTone(UIColor *c, CGFloat bright, CGFloat satMul) {
+    CGFloat h, s, b, a;
+    if (![c getHue:&h saturation:&s brightness:&b alpha:&a]) return c;
+    return [UIColor colorWithHue:h saturation:MIN(1, s * satMul) brightness:bright alpha:1];
+}
+
+static void SPDLogClass(NSString *n) {
+    static NSMutableSet *seen;
+    if (!seen) seen = [NSMutableSet set];
+    if ([seen containsObject:n] || seen.count > 150) return;
+    [seen addObject:n];
+    NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *p = [dir stringByAppendingPathComponent:@"SpotifyDeco-classes.txt"];
+    NSString *old = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    [[old stringByAppendingFormat:@"%@\n", n] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
 #pragma mark - Lyric cell
@@ -94,13 +131,14 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
 }
 @end
 
-#pragma mark - Panel
+#pragma mark - Panel (toan man hinh)
 
 @interface SPDPanel : UIView <UITableViewDataSource, UITableViewDelegate>
 - (void)setActive:(BOOL)a;
 @end
 
 @implementation SPDPanel {
+    CAGradientLayer *_bg;
     UIImageView *_art;
     UILabel *_title, *_artist, *_cur, *_tot, *_status;
     UISlider *_slider;
@@ -112,7 +150,7 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     int _lastSec;
     NSTimer *_timer;
     NSString *_loadKey;
-    UIImage *_shownArt, *_icoPlay, *_icoPause;
+    UIImage *_shownArt, *_ambientSrc, *_icoPlay, *_icoPause;
     CGFloat _artSide, _hW;
     NSMutableDictionary *_heights;
     NSDate *_userUntil;
@@ -142,16 +180,21 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
 
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
-    self.backgroundColor = [UIColor colorWithRed:.07 green:.07 blue:.09 alpha:.96];
-    self.layer.cornerRadius = 16;   // khong masksToBounds: tranh offscreen pass
+    self.backgroundColor = [UIColor blackColor];
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _bg = [CAGradientLayer layer];
+    _bg.colors = @[ (id)[UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1].CGColor,
+                    (id)[UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1].CGColor ];
+    [self.layer insertSublayer:_bg atIndex:0];
+
     _heights = [NSMutableDictionary new];
     _idx = -1; _lastSec = -1; _dirty = YES;
-    _icoPlay = SPDIcon(0, 30); _icoPause = SPDIcon(1, 30);
+    _icoPlay = SPDIcon(0, 34); _icoPause = SPDIcon(1, 34);
 
     _art = [UIImageView new];
     [self addSubview:_art];
-    _title = [self lab:17 bold:YES alpha:1];
-    _artist = [self lab:14 bold:NO alpha:.65];
+    _title = [self lab:20 bold:YES alpha:1];
+    _artist = [self lab:15 bold:NO alpha:.7];
     _cur = [self lab:11 bold:NO alpha:.6];
     _tot = [self lab:11 bold:NO alpha:.6];
     _tot.textAlignment = NSTextAlignmentRight;
@@ -166,9 +209,9 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     [self addSubview:_slider];
 
     _back = [self btn:nil title:@"-15s" sel:@selector(onBack)];
-    _prev = [self btn:SPDIcon(2, 26) title:nil sel:@selector(onPrev)];
+    _prev = [self btn:SPDIcon(2, 28) title:nil sel:@selector(onPrev)];
     _play = [self btn:_icoPlay title:nil sel:@selector(onPlay)];
-    _next = [self btn:SPDIcon(3, 26) title:nil sel:@selector(onNext)];
+    _next = [self btn:SPDIcon(3, 28) title:nil sel:@selector(onNext)];
     _fwd  = [self btn:nil title:@"+15s" sel:@selector(onFwd)];
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
@@ -181,7 +224,7 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     _status = [UILabel new];
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 0;
-    _status.font = [UIFont systemFontOfSize:15];
+    _status.font = [UIFont systemFontOfSize:16];
     _status.textColor = [UIColor colorWithWhite:1 alpha:.5];
     _status.backgroundColor = [UIColor clearColor];
     _status.userInteractionEnabled = NO;
@@ -197,22 +240,29 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, pad = 16;
-    CGFloat leftW = MIN(300, floor(W * 0.42));
-    CGFloat inner = leftW - pad * 2;
-    CGFloat side = MAX(60, MIN(inner, H - 196));
-    _art.frame = CGRectMake(pad + (inner - side) / 2, pad, side, side);
-    CGFloat y = pad + side + 12;
-    _title.frame = CGRectMake(pad, y, inner, 22); y += 22;
-    _artist.frame = CGRectMake(pad, y, inner, 18); y += 18 + 12;
-    _slider.frame = CGRectMake(pad, y, inner, 28); y += 28;
-    _cur.frame = CGRectMake(pad, y, inner / 2, 16);
-    _tot.frame = CGRectMake(pad + inner / 2, y, inner / 2, 16); y += 16 + 8;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _bg.frame = self.bounds;
+    [CATransaction commit];
+
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, m = 24, top = 28;
+    CGFloat leftW = MIN(380, floor(W * 0.42));
+    CGFloat inner = leftW - m * 2;
+    CGFloat fixedH = 164;
+    CGFloat avail = H - top - m;
+    CGFloat side = MAX(60, MIN(inner, avail - fixedH));
+    CGFloat y = top + MAX(0, (avail - (side + fixedH)) / 2);
+    _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side); y += side + 12;
+    _title.frame = CGRectMake(m, y, inner, 24); y += 24;
+    _artist.frame = CGRectMake(m, y, inner, 18); y += 18 + 10;
+    _slider.frame = CGRectMake(m, y, inner, 28); y += 28;
+    _cur.frame = CGRectMake(m, y, inner / 2, 16);
+    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + 8;
     CGFloat bw = inner / 5;
     UIButton *bs[5] = { _back, _prev, _play, _next, _fwd };
-    for (int i = 0; i < 5; i++) bs[i].frame = CGRectMake(pad + bw * i, y, bw, 48);
+    for (int i = 0; i < 5; i++) bs[i].frame = CGRectMake(m + bw * i, y, bw, 48);
 
-    CGRect tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - pad, H);
+    CGRect tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - m, H);
     _table.frame = tf;
     _status.frame = CGRectInset(tf, 20, 0);
     CGFloat ins = MAX(0, H / 2 - 20);
@@ -237,13 +287,38 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     [self syncTimer];
 }
 
+- (void)applyAmbient:(UIImage *)a {
+    if (a == _ambientSrc) return;
+    _ambientSrc = a;
+    UIColor *dom = a ? SPDDominant(a) : nil;
+    UIColor *top, *bot, *acc;
+    if (dom) {
+        top = SPDTone(dom, .45, 1.1);
+        bot = SPDTone(dom, .10, 1.0);
+        CGFloat h, s, b, al;
+        [dom getHue:&h saturation:&s brightness:&b alpha:&al];
+        acc = s < .15 ? [UIColor colorWithWhite:.95 alpha:1] : SPDTone(dom, .95, 1.2);
+    } else {
+        top = [UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1];
+        bot = [UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1];
+        acc = SPD_GREEN;
+    }
+    NSArray *old = _bg.colors, *nw = @[ (id)top.CGColor, (id)bot.CGColor ];
+    _bg.colors = nw;
+    CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:@"colors"];
+    an.fromValue = old; an.toValue = nw; an.duration = 0.8;
+    [_bg addAnimation:an forKey:@"ambient"];
+    _slider.minimumTrackTintColor = acc;
+}
+
 - (void)refreshArt {
     UIImage *a = [SPDMedia shared].artwork;
     if (a == _shownArt && _art.image) return;
     CGFloat side = _art.bounds.size.width;
     if (side <= 0) return;
     _shownArt = a;
-    _art.image = SPDRound(a, side, 10);
+    _art.image = SPDRound(a, side, 12);
+    [self applyAmbient:a];
 }
 
 - (void)refreshMeta {
@@ -356,7 +431,7 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
         CGRect r = [txt boundingRectWithSize:CGSizeMake(MAX(_hW, 50), CGFLOAT_MAX)
                                      options:NSStringDrawingUsesLineFragmentOrigin
                                   attributes:@{ NSFontAttributeName: SPD_FONT } context:nil];
-        n = @(ceil(r.size.height) + 14);
+        n = @(ceil(r.size.height) + 16);
         _heights[@(ip.row)] = n;
     }
     return n.floatValue;
@@ -374,7 +449,6 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     if (_synced) [[SPDMedia shared] seekTo:((SPDLine *)_lines[ip.row]).time];
 }
 
-// Dang tu cuon tay -> tam dung auto-scroll 3s
 - (void)scrollViewWillBeginDragging:(UIScrollView *)s { _userUntil = [NSDate dateWithTimeIntervalSinceNow:1e6]; }
 - (void)scrollViewDidEndDragging:(UIScrollView *)s willDecelerate:(BOOL)d {
     if (!d) _userUntil = [NSDate dateWithTimeIntervalSinceNow:3];
@@ -382,33 +456,42 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)s { _userUntil = [NSDate dateWithTimeIntervalSinceNow:3]; }
 @end
 
-#pragma mark - Manager (nut ♪ + panel)
+#pragma mark - Manager (nut ♪ + panel + tu dong mo)
 
 static SPDPanel *sPanel;
 static UIButton *sHandle;
+static NSHashTable *sPlayers;
+static BOOL sAuto;
 
 @implementation SPDOverlay
 
 + (void)bootstrap {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
-    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq usingBlock:^(NSNotification *n) { [self install]; }];
+    void (^ens)(NSNotification *) = ^(NSNotification *n) { [self ensure]; };
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq usingBlock:ens];
+    [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:mq usingBlock:ens];
+    [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:mq usingBlock:ens];
     [nc addObserverForName:UIApplicationDidChangeStatusBarOrientationNotification object:nil queue:mq usingBlock:^(NSNotification *n) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self relayout]; });
     }];
+    // Spotify doi window luc khoi dong (splash -> main): kiem tra nhe moi 1.5s de nut khong bi mat.
+    NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(ensure) userInfo:nil repeats:YES];
+    t.tolerance = 0.5;
 }
 
 + (UIWindow *)hostWindow {
     UIApplication *a = [UIApplication sharedApplication];
     UIWindow *w = a.keyWindow;
-    if (w && w.windowLevel == UIWindowLevelNormal) return w;
+    if (w && w.windowLevel == UIWindowLevelNormal && !w.hidden) return w;
     for (UIWindow *x in a.windows) if (x.windowLevel == UIWindowLevelNormal && !x.hidden) return x;
     return w;
 }
 
-+ (void)install {
++ (void)ensure {
     UIWindow *w = [self hostWindow];
     if (!w) return;
+    BOOL moved = NO;
     if (!sHandle) {
         sHandle = [UIButton buttonWithType:UIButtonTypeCustom];
         sHandle.frame = CGRectMake(w.bounds.size.width - 52, 90, 40, 40);
@@ -416,13 +499,21 @@ static UIButton *sHandle;
         sHandle.layer.cornerRadius = 20;
         sHandle.titleLabel.font = [UIFont boldSystemFontOfSize:20];
         [sHandle setTitle:@"\u266A" forState:UIControlStateNormal];
-        [sHandle addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
+        [sHandle addTarget:self action:@selector(userToggle) forControlEvents:UIControlEventTouchUpInside];
         [sHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     }
-    if (sHandle.superview != w) [w addSubview:sHandle]; else [w bringSubviewToFront:sHandle];
-    if (sPanel.superview && sPanel.superview != w) { [w addSubview:sPanel]; }
-    if (sPanel.superview == w) [w insertSubview:sPanel belowSubview:sHandle];
-    [self relayout];
+    if (sHandle.superview != w) { [w addSubview:sHandle]; moved = YES; }
+    if (sPanel.superview && sPanel.superview != w) { [w addSubview:sPanel]; moved = YES; }
+    NSArray *s = w.subviews;
+    if (sPanel.superview == w) {
+        if (s.count < 2 || s[s.count - 2] != sPanel || s.lastObject != sHandle) {
+            [w bringSubviewToFront:sPanel];
+            [w bringSubviewToFront:sHandle];
+        }
+    } else if (s.lastObject != sHandle) {
+        [w bringSubviewToFront:sHandle];
+    }
+    if (moved) [self relayout];
 }
 
 + (void)pan:(UIPanGestureRecognizer *)g {
@@ -436,14 +527,16 @@ static UIButton *sHandle;
     [g setTranslation:CGPointZero inView:v.superview];
 }
 
-+ (void)toggle {
-    UIWindow *w = [self hostWindow];
++ (void)userToggle { sAuto = NO; [self flip]; }
+
++ (void)flip {
+    [self ensure];
+    UIWindow *w = sHandle.superview ? (UIWindow *)sHandle.superview : [self hostWindow];
     if (!w) return;
-    if (!sPanel) sPanel = [[SPDPanel alloc] initWithFrame:CGRectZero];
+    if (!sPanel) sPanel = [[SPDPanel alloc] initWithFrame:w.bounds];
     if (sPanel.superview) {
         [UIView animateWithDuration:.18 animations:^{ sPanel.alpha = 0; } completion:^(BOOL f) {
-            [sPanel removeFromSuperview];
-            [sPanel setActive:NO];
+            if (sPanel.alpha < 0.01) { [sPanel removeFromSuperview]; [sPanel setActive:NO]; }
         }];
         return;
     }
@@ -451,16 +544,12 @@ static UIButton *sHandle;
     [w insertSubview:sPanel belowSubview:sHandle];
     [self relayout];
     [sPanel setActive:YES];
-    [UIView animateWithDuration:.18 animations:^{ sPanel.alpha = 1; }];
+    [UIView animateWithDuration:.25 animations:^{ sPanel.alpha = 1; }];
 }
 
 + (void)relayout {
     UIView *w = sPanel.superview;
-    if (w) {
-        CGRect b = w.bounds;
-        CGFloat pw = MIN(b.size.width - 24, 820), ph = MIN(b.size.height - 24, 440);
-        sPanel.frame = CGRectMake(floor((b.size.width - pw) / 2), floor((b.size.height - ph) / 2), pw, ph);
-    }
+    if (w) sPanel.frame = w.bounds;
     UIView *h = sHandle.superview;
     if (h) {
         CGRect b = h.bounds; CGPoint c = sHandle.center;
@@ -468,5 +557,21 @@ static UIButton *sHandle;
         c.y = MIN(MAX(c.y, 20), b.size.height - 20);
         sHandle.center = c;
     }
+}
+
+// Tu mo/dong overlay theo man hinh Now Playing cua Spotify (khop ten class chua "NowPlaying" + "ViewController").
++ (void)noteController:(UIViewController *)vc appeared:(BOOL)appeared {
+    NSString *n = NSStringFromClass([vc class]);
+    if ([n rangeOfString:@"play" options:NSCaseInsensitiveSearch].location != NSNotFound) SPDLogClass(n);
+    if ([n rangeOfString:@"NowPlaying"].location == NSNotFound || [n rangeOfString:@"ViewController"].location == NSNotFound) return;
+    for (NSString *x in @[ @"Bar", @"Mini", @"Button", @"Cell", @"Header", @"Footer", @"Overlay", @"Queue" ])
+        if ([n rangeOfString:x].location != NSNotFound) return;
+    if (!sPlayers) sPlayers = [NSHashTable weakObjectsHashTable];
+    if (appeared) [sPlayers addObject:vc]; else [sPlayers removeObject:vc];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL want = sPlayers.count > 0;
+        if (want && !sPanel.superview) { sAuto = YES; [self flip]; }
+        else if (!want && sPanel.superview && sAuto) { sAuto = NO; [self flip]; }
+    });
 }
 @end

@@ -1,5 +1,4 @@
 // SpotifyDeco - entry point.
-// Chi hook API public (MPNowPlayingInfoCenter) nen khong phu thuoc class private cua Spotify.
 #import <MediaPlayer/MediaPlayer.h>
 #import "SPDMedia.h"
 #import "SPDOverlay.h"
@@ -11,12 +10,22 @@
 }
 %end
 
+// Tu dong mo overlay khi man hinh Now Playing cua Spotify xuat hien (khop theo ten class).
+%hook UIViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [SPDOverlay noteController:self appeared:YES];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    [SPDOverlay noteController:self appeared:NO];
+}
+%end
+
 %ctor {
     @autoreleasepool {
         NSBundle *b = [NSBundle mainBundle];
         if (![[b bundleIdentifier] isEqualToString:@"com.spotify.client"]) return;
-        NSString *v = [b objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-        if (![v isEqualToString:@"8.4.26"]) NSLog(@"[SpotifyDeco] built for 8.4.26, running on %@", v);
         %init;
         [SPDOverlay bootstrap];
     }
