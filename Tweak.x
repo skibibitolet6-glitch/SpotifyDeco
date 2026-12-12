@@ -10,8 +10,12 @@
 }
 %end
 
-// Tu dong mo overlay khi man hinh Now Playing cua Spotify xuat hien (khop theo ten class).
+// Theo doi cac VC cua man hinh Now Playing (SPTNowPlaying*) de tu mo overlay + lay anh bia co san.
 %hook UIViewController
+- (void)viewDidLoad {
+    %orig;
+    [SPDOverlay noteController:self appeared:YES];
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     [SPDOverlay noteController:self appeared:YES];
