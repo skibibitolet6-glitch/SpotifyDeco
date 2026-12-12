@@ -1,0 +1,36 @@
+name: Build deb
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: brew install ldid make dpkg
+
+      - name: Install Theos + SDKs
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          mkdir -p "$HOME/theos/sdks"
+          cp -R /tmp/sdks/*.sdk "$HOME/theos/sdks/"
+          ls "$HOME/theos/sdks"
+
+      - name: Build
+        run: |
+          export THEOS="$HOME/theos"
+          # Uu tien SDK thap nhat >= 9.x (con slice armv7)
+          SDK=$(ls "$THEOS/sdks" | sed -nE 's/^iPhoneOS([0-9]+\.[0-9]+)\.sdk$/\1/p' | sort -V | awk -F. '$1>=9' | head -1)
+          echo "Using SDK $SDK"
+          gmake package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpotifyDeco-deb
+          path: packages/*.deb

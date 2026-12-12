@@ -1,0 +1,8 @@
+Package: com.skibibitolet6.spotifydeco
+Name: SpotifyDeco
+Depends: mobilesubstrate
+Architecture: iphoneos-arm
+Version: 0.1.0
+Section: Tweaks
+Author: skibibitolet6-glitch
+Description: Album art, controls and synced lyrics overlay for Spotify 8.4.26 (iOS 9, armv7)
