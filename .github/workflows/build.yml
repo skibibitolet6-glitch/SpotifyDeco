@@ -25,8 +25,10 @@ jobs:
       - name: Build
         run: |
           export THEOS="$HOME/theos"
-          # Uu tien SDK thap nhat >= 9.x (con slice armv7)
-          SDK=$(ls "$THEOS/sdks" | sed -nE 's/^iPhoneOS([0-9]+\.[0-9]+)\.sdk$/\1/p' | sort -V | awk -F. '$1>=9' | head -1)
+          ALL=$(ls "$THEOS/sdks" | sed -nE 's/^iPhoneOS([0-9]+\.[0-9]+)\.sdk$/\1/p' | sort -V)
+          # SDK 9.3 thieu tbd (liblaunch) voi ld moi -> dung SDK 11.x (van co armv7), deployment target van 9.0
+          SDK=$(echo "$ALL" | awk -F. '$1>=11' | head -1)
+          [ -z "$SDK" ] && SDK=$(echo "$ALL" | awk -F. '$1>=9' | head -1)
           echo "Using SDK $SDK"
           gmake package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
 
