@@ -4,7 +4,7 @@ Depends: mobilesubstrate
 Conflicts: com.skibibitolet6.spotifydeco
 Replaces: com.skibibitolet6.spotifydeco
 Architecture: iphoneos-arm
-Version: 0.2.0
+Version: 0.3.0
 Section: Tweaks
 Author: skibibitolet6-glitch
 Description: Deco-style Now Playing with synced lyrics for Spotify 8.4.26 (armv7 + arm64)
