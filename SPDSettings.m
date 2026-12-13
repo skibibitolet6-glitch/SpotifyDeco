@@ -1,4 +1,5 @@
 #import "SPDSettings.h"
+#import "SPDBranding.h"
 #import "SPDPrefs.h"
 #import "SPDDump.h"
 #import "SPDOverlay.h"
@@ -17,7 +18,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"SpotifyDeco";
+    self.title = SPD_NAME;
     self.view.backgroundColor = SPD_BG;
 
     _t = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
@@ -36,7 +37,7 @@
     [_back addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
     [_bar addSubview:_back];
     _title = [UILabel new];
-    _title.text = @"SpotifyDeco";
+    _title.text = SPD_NAME;
     _title.textAlignment = NSTextAlignmentCenter;
     _title.font = [UIFont boldSystemFontOfSize:17];
     _title.textColor = [UIColor whiteColor];
@@ -78,7 +79,7 @@
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Từng câu: chỉ hiện câu hiện tại. Tích lũy: câu nào đã hát thì hiện dần và giữ sáng. Danh sách: toàn bộ lời, dòng hiện tại sáng. Từng chữ: như tích lũy nhưng chữ hiện dần theo nhịp hát.";
     if (s == 1) return @"Nền chuyển động dùng thêm GPU, tắt đi nếu máy bị giật.";
-    return @"Ghi ra Documents/SpotifyDeco-dump.txt (Filza → dữ liệu app Spotify) để gửi cho dev tùy biến sâu hơn.";
+    return [NSString stringWithFormat:@"Ghi ra Documents/%@-dump.txt (Filza → dữ liệu app Spotify) để gửi cho dev tùy biến sâu hơn. %@ là dự án độc lập, không liên kết với Spotify AB.", SPD_NAME, SPD_NAME];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -88,7 +89,7 @@
         if (ip.row == 0) {
             c.textLabel.text = @"Chế độ";
             UISegmentedControl *sg = [[UISegmentedControl alloc] initWithItems:@[ @"Từng câu", @"Tích lũy", @"Danh sách", @"Từng chữ" ]];
-            sg.frame = CGRectMake(0, 0, 360, 30);
+            sg.frame = CGRectMake(0, 0, MIN(360, t.bounds.size.width - 140), 30);
             sg.selectedSegmentIndex = [SPDPrefs mode];
             sg.tintColor = SPD_GREEN;
             [sg addTarget:self action:@selector(segMode:) forControlEvents:UIControlEventValueChanged];

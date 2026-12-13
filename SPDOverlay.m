@@ -1,4 +1,5 @@
 #import "SPDOverlay.h"
+#import "SPDBranding.h"
 #import "SPDMedia.h"
 #import "SPDLyrics.h"
 #import "SPDPrefs.h"
@@ -186,7 +187,7 @@ static void SPDLogClass(NSString *n) {
     if ([seen containsObject:n] || seen.count > 150) return;
     [seen addObject:n];
     NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *p = [dir stringByAppendingPathComponent:@"SpotifyDeco-classes.txt"];
+    NSString *p = [dir stringByAppendingPathComponent:[SPD_NAME stringByAppendingString:@"-classes.txt"]];
     NSString *old = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil] ?: @"";
     [[old stringByAppendingFormat:@"%@\n", n] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
@@ -432,9 +433,12 @@ static UILabel *SPDFirstLabel(UIView *v) {
     return self;
 }
 
+// Bo cuc thich ung: man hinh rong (iPad) chia doi trai/phai; man hinh hep (iPhone) xep doc.
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, m = 24, top = 60;
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    BOOL compact = W < 600;
+    CGFloat m = compact ? 20 : 24, top = compact ? 48 : 60;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -449,35 +453,50 @@ static UILabel *SPDFirstLabel(UIView *v) {
     [CATransaction commit];
     if (fabs(W - _lastW) > 1 || fabs(H - _lastH) > 1) { _lastW = W; _lastH = H; [self updateMotion]; }
 
-    CGFloat leftW = MIN(380, floor(W * 0.42));
-    CGFloat inner = leftW - m * 2;
-    CGFloat fixedH = 202;
-    CGFloat avail = H - top - m;
-    CGFloat side = MAX(60, MIN(inner, avail - fixedH));
-    CGFloat y = top + MAX(0, (avail - (side + fixedH)) / 2);
-    _close.frame = CGRectMake(10, 14, 44, 44);
+    NSTextAlignment al = compact ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    _title.textAlignment = al; _artist.textAlignment = al;
+
+    CGFloat inner, side, y;
+    CGRect tf = CGRectZero;
+    if (!compact) {
+        CGFloat leftW = MIN(380, floor(W * 0.42));
+        inner = leftW - m * 2;
+        CGFloat fixedH = 202, avail = H - top - m;
+        side = MAX(60, MIN(inner, avail - fixedH));
+        y = top + MAX(0, (avail - (side + fixedH)) / 2);
+        tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - m, H);
+    } else {
+        inner = W - 2 * m;
+        side = MAX(60, MIN(MIN(inner, 300), (H - top) * 0.32));
+        y = top;
+    }
+    _close.frame = CGRectMake(compact ? 4 : 10, compact ? 6 : 14, 44, 44);
     _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side);
     _art.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_art.bounds cornerRadius:12].CGPath;
-    y += side + 14;
-    _title.frame = CGRectMake(m, y, inner, 30); y += 30;
-    _artist.frame = CGRectMake(m, y, inner, 22); y += 22 + 14;
+    y += side + (compact ? 12 : 14);
+    CGFloat th = compact ? 28 : 30, ah = compact ? 20 : 22;
+    _title.frame = CGRectMake(m, y, inner, th); y += th;
+    _artist.frame = CGRectMake(m, y, inner, ah); y += ah + (compact ? 10 : 14);
     _slider.frame = CGRectMake(m, y, inner, 28); y += 28;
     _cur.frame = CGRectMake(m, y, inner / 2, 16);
-    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + 6;
+    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + (compact ? 2 : 6);
     CGFloat bw = inner / 5;
     _back.frame = CGRectMake(m, y + 12, bw, 48);
     _prev.frame = CGRectMake(m + bw, y + 12, bw, 48);
     _play.frame = CGRectMake(m + bw * 2 + (bw - 64) / 2, y + 4, 64, 64);
     _next.frame = CGRectMake(m + bw * 3, y + 12, bw, 48);
     _fwd.frame = CGRectMake(m + bw * 4, y + 12, bw, 48);
+    if (compact) {
+        CGFloat y0 = y + 72 + 4;
+        tf = CGRectMake(m, y0, W - 2 * m, MAX(40, H - y0));
+    }
 
-    CGRect tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - m, H);
     _table.frame = tf;
-    _bigBox.frame = CGRectInset(tf, 24, 70);
+    _bigBox.frame = CGRectInset(tf, compact ? 8 : 24, compact ? 10 : 70);
     [self layoutBig];
     _status.frame = CGRectInset(tf, 20, 0);
-    _mode.frame = CGRectMake(W - m - 120, H - 56, 120, 36);
-    CGFloat ins = MAX(0, H / 2 - 20);
+    _mode.frame = compact ? CGRectMake(W - m - 120, H - 40, 120, 32) : CGRectMake(W - m - 120, H - 56, 120, 36);
+    CGFloat ins = MAX(0, tf.size.height / 2 - 20);
     if (_table.contentInset.top != ins) _table.contentInset = UIEdgeInsetsMake(ins, 0, ins, 0);
 
     CGFloat tw = tf.size.width - 16;
@@ -1051,8 +1070,7 @@ static NSHashTable *sBlack;                   // anh placeholder
 
 #pragma mark Spotify settings integration
 
-// Them 1 dong "SpotifyDeco" y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
-// Bam vao -> push trang cai dat native vao navigation cua Spotify.
+// Them 1 dong ten tweak y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
 + (void)openSettings:(UIButton *)b {
     UIResponder *r = b;
     while (r && ![r isKindOfClass:[UIViewController class]]) r = [r nextResponder];
@@ -1083,7 +1101,7 @@ static NSHashTable *sBlack;                   // anh placeholder
     b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     b.contentEdgeInsets = UIEdgeInsetsMake(0, inset, 0, 0);
     b.titleLabel.font = ref ? ref.font : [UIFont systemFontOfSize:17];
-    [b setTitle:@"SpotifyDeco" forState:UIControlStateNormal];
+    [b setTitle:SPD_NAME forState:UIControlStateNormal];
     [b setTitleColor:(ref && ref.textColor) ? ref.textColor : [UIColor whiteColor] forState:UIControlStateNormal];
     [b addTarget:self action:@selector(openSettings:) forControlEvents:UIControlEventTouchUpInside];
     UIView *f = tv.tableFooterView;

@@ -1,5 +1,6 @@
-// SpotifyDeco - entry point.
+// Spitide - entry point.
 #import <MediaPlayer/MediaPlayer.h>
+#import "SPDBranding.h"
 #import "SPDMedia.h"
 #import "SPDOverlay.h"
 
@@ -23,6 +24,12 @@
     @autoreleasepool {
         NSBundle *b = [NSBundle mainBundle];
         if (![[b bundleIdentifier] isEqualToString:@"com.spotify.client"]) return;
+        // Chi kich hoat tren dung Spotify 8.4.26 (tranh crash neu cai nham ban khac)
+        NSString *v = [b objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        if (![v hasPrefix:SPD_TARGET_VERSION]) {
+            NSLog(@"[%@] disabled: built for Spotify %@, found %@", SPD_NAME, SPD_TARGET_VERSION, v);
+            return;
+        }
         %init;
         [SPDOverlay bootstrap];
     }

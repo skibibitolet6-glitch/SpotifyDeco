@@ -1,40 +1,39 @@
-# SpotifyDeco
+# Spitide
 
-Tweak Theos (Objective-C) cho **Spotify 8.4.26** trên **iOS 9.3.5 / armv7** (iPad mini 1, 512MB RAM, 1024x768). Mục đích trưng bày/deco.
+**Spitide** là tweak mã nguồn mở cho thiết bị iOS jailbreak, mang đến giao diện Now Playing phong cách **deco** cùng lời bài hát đồng bộ, dành riêng cho **Spotify v8.4.26**.
+
+> Spitide là dự án độc lập, **không liên kết, không được tài trợ, bảo trợ hay xác nhận bởi Spotify AB**. "Spotify" là nhãn hiệu của Spotify AB.
+
+## Tính tương thích
+
+- Khóa và tối ưu cho **Spotify 8.4.26**. Lúc khởi chạy, tweak kiểm tra `CFBundleShortVersionString`; sai phiên bản thì **tự tắt** (không hook gì) để tránh crash.
+- Fat binary **armv7 + arm64** (iPad mini 1, iPhone 4s … đến thiết bị 64-bit chạy được Spotify 8.4.26). Deployment target iOS 9.0.
+- Giao diện thích ứng: màn hình rộng (iPad) chia đôi — ảnh bìa + điều khiển bên trái, lời bài hát bên phải; màn hình hẹp (iPhone) xếp dọc; tự cân lại khi xoay.
 
 ## Tính năng
 
-- Nút tròn ♪ (kéo được) ở góc màn hình Spotify → bấm để mở/đóng panel overlay.
-- **Cột trái:** ảnh bìa bo góc, tên bài + nghệ sĩ, thanh tua, thời gian, `-15s` / bài trước / phát-tạm dừng / bài kế / `+15s`.
-- **Cột phải:** lời bài hát đồng bộ theo thời gian, dòng hiện tại sáng, tự cuộn giữa; tự cuộn tay thì tạm dừng auto-scroll 3s; chạm 1 dòng để tua tới dòng đó.
-- Layout tự co theo xoay ngang/dọc.
+- Now Playing deco thay thế màn hình mặc định: ảnh bìa bo góc (lấy từ UI của Spotify), thanh tua, prev / play-pause / next, ±15s.
+- **4 chế độ lời bài hát**: Từng câu · Tích lũy (câu đã hát giữ sáng) · Danh sách · Từng chữ (chữ hiện dần theo nhịp hát). Lời lấy từ [LRCLIB](https://lrclib.net), cache trên đĩa.
+- **Ambient**: nền 3 màu trích từ ảnh bìa + đốm sáng trôi chậm (tắt được).
+- Cài đặt nằm ngay trong **Settings của Spotify** (dòng "Spitide" cuối danh sách): chế độ lời, cỡ chữ, lệch thời gian lời, tự mở, ambient, nền chuyển động, nút nổi, ghi dump chẩn đoán.
+- Tiết kiệm tài nguyên cho máy 512MB: một `UITableView` tái dùng cell, timer chỉ chạy khi panel mở + đang phát, session mạng ephemeral, UI gốc của Spotify được ẩn khi panel mở.
 
-## Cách hoạt động
+## Cài đặt
 
-- Thông tin bài hát lấy từ hook `-[MPNowPlayingInfoCenter setNowPlayingInfo:]` (API public, không phụ thuộc class private của Spotify).
-- Điều khiển (play/pause/next/prev/seek) gửi qua `MRMediaRemoteSendCommand` (MediaRemote, private) tới Spotify.
-- Lời bài hát lấy từ [LRCLIB](https://lrclib.net) (LRC có timestamp; fallback lời thường), cache trên đĩa (`Caches/SpotifyDeco`, tối đa ~80 file).
-
-## Tối ưu cho 512MB / A5
-
-- Không blur, không shadow, không `masksToBounds`; ảnh bìa bo góc vẽ 1 lần mỗi bài.
-- Một `UITableView` tái sử dụng cell; chiều cao dòng tính 1 lần và cache.
-- Timer 0.3s chỉ chạy khi panel mở **và** đang phát **và** app ở foreground; tìm dòng hiện tại bằng binary search; đổi dòng chỉ tô lại cell đang hiện.
-- Chỉ tải lời khi panel đang mở; session mạng `ephemeral` (không cache RAM/disk); panel bị gỡ khỏi window khi đóng.
+Tải `.deb` từ tab **Releases** (hoặc Actions → Artifacts), cài bằng Filza/dpkg rồi mở lại Spotify. Bản Spitide tự thay thế gói cũ `SpotifyDeco` (`Conflicts` + `Replaces`).
 
 ## Build
-
-GitHub Actions (`.github/workflows/build.yml`) build ra `.deb` trong tab Actions → Artifacts. Hoặc local:
 
 ```sh
 make package FINALPACKAGE=1
 ```
 
-Cài `.deb` bằng Filza/dpkg rồi respring (hoặc kill Spotify).
+GitHub Actions (`.github/workflows/build.yml`) build fat binary armv7 + arm64; gắn tag `v*` sẽ tạo Release kèm `.deb`.
 
-## Lưu ý / hạn chế
+## Cách làm & nguồn tham khảo
 
-- **Chỉ hiện trong app Spotify**, không vẽ được lên lock screen (tweak chỉ inject vào `com.spotify.client`).
-- Nút tua (`-15s`/`+15s`/thanh trượt) dùng lệnh seek của MediaRemote; nếu Spotify 8.4.26 không đáp ứng thì tua sẽ không có tác dụng (play/pause/next/prev vẫn dùng được). Khi đó cần class-dump Spotify để hook trực tiếp player.
-- iOS 9 thiếu root cert mới nên HTTPS tới lrclib có thể lỗi; `SPDLyrics.m` có `SPD_TLS_FALLBACK` (mặc định bật) chỉ bỏ qua kiểm tra chứng chỉ **cho host lrclib.net** khi lỗi TLS. Đặt `0` nếu không muốn.
-- Workflow/Makefile chưa test trên máy thật; nếu build lỗi (SDK/armv7) hãy gửi log để chỉnh.
+Giao diện lấy cảm hứng từ dự án mã nguồn mở **[Spicetify](https://github.com/spicetify/cli)** (ý tưởng giao diện và hành vi). Mã Objective-C/UIKit của Spitide được viết độc lập theo hướng *clean room*, dùng Theos; không sao chép mã của Spicetify.
+
+## Giấy phép
+
+[MIT](LICENSE). Credit: ý tưởng giao diện tham khảo từ [Spicetify](https://github.com/spicetify/cli). Spitide không liên kết với Spotify AB.

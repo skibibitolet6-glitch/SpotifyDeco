@@ -1,4 +1,5 @@
 #import "SPDDump.h"
+#import "SPDBranding.h"
 #import <objc/runtime.h>
 
 static void DV(UIView *v, int d, NSMutableString *o) {
@@ -62,7 +63,7 @@ static UIViewController *FindVC(UIViewController *v, NSString *name) {
 @implementation SPDDump
 + (NSString *)dumpWithContainer:(UIViewController *)c {
     NSMutableString *o = [NSMutableString string];
-    [o appendFormat:@"SpotifyDeco dump %@\nSpotify %@\n", [NSDate date],
+    [o appendFormat:@"%@ dump %@\nSpotify %@\n", SPD_NAME, [NSDate date],
      [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]];
 
     [o appendString:@"\n## windows\n"];
@@ -111,7 +112,7 @@ static UIViewController *FindVC(UIViewController *v, NSString *name) {
     }
 
     NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *p = [dir stringByAppendingPathComponent:@"SpotifyDeco-dump.txt"];
+    NSString *p = [dir stringByAppendingPathComponent:[SPD_NAME stringByAppendingString:@"-dump.txt"]];
     [o writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
     return p;
 }
