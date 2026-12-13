@@ -131,6 +131,10 @@ static UIColor *SPDTone(UIColor *c, CGFloat bright, CGFloat satMul) {
     return [UIColor colorWithHue:h saturation:MIN(1, s * satMul) brightness:bright alpha:1];
 }
 
+static UIColor *SPDBinColor(const double *sr, const double *sg, const double *sb, const double *sw, int k) {
+    return [UIColor colorWithRed:sr[k] / sw[k] green:sg[k] / sw[k] blue:sb[k] / sw[k] alpha:1];
+}
+
 static NSArray *SPDPalette(UIImage *img) {
     if (!img.CGImage) return nil;
     enum { N = 12 };
@@ -158,10 +162,9 @@ static NSArray *SPDPalette(UIImage *img) {
         if (SPD_DIST(i, b1) >= 2 && sw[i] > sw[b1] * 0.12 && (b2 < 0 || sw[i] > sw[b2])) b2 = i;
     for (int i = 0; i < 12; i++)
         if (i != b2 && SPD_DIST(i, b1) >= 2 && (b2 < 0 || SPD_DIST(i, b2) >= 2) && sw[i] > sw[b1] * 0.12 && (b3 < 0 || sw[i] > sw[b3])) b3 = i;
-    UIColor *(^col)(int) = ^UIColor *(int k) { return [UIColor colorWithRed:sr[k] / sw[k] green:sg[k] / sw[k] blue:sb[k] / sw[k] alpha:1]; };
-    UIColor *c1 = col(b1);
-    UIColor *c2 = b2 >= 0 ? col(b2) : SPDShift(c1, 0.07);
-    UIColor *c3 = b3 >= 0 ? col(b3) : SPDShift(c1, -0.07);
+    UIColor *c1 = SPDBinColor(sr, sg, sb, sw, b1);
+    UIColor *c2 = b2 >= 0 ? SPDBinColor(sr, sg, sb, sw, b2) : SPDShift(c1, 0.07);
+    UIColor *c3 = b3 >= 0 ? SPDBinColor(sr, sg, sb, sw, b3) : SPDShift(c1, -0.07);
     return @[ c1, c2, c3 ];
 }
 
@@ -655,7 +658,7 @@ static UILabel *SPDFirstLabel(UIView *v) {
     [s enumerateSubstringsInRange:NSMakeRange(0, s.length)
                           options:NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired
                        usingBlock:^(NSString *w, NSRange r, NSRange er, BOOL *stop) { [rs addObject:[NSValue valueWithRange:r]]; }];
-    if (!rs.count) rs = [NSMutableArray arrayWithObject:[NSValue valueWithRange:NSMakeRange(0, s.length)]];
+    if (!rs.count) [rs addObject:[NSValue valueWithRange:NSMakeRange(0, s.length)]];
     double total = 0;
     for (NSValue *v in rs) total += [v rangeValue].length + 1;
     double p = frac * total, cum = 0;
