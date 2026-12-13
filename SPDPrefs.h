@@ -3,15 +3,18 @@
 
 extern NSString *const SPDPrefsChangedNotification;
 
-#define SPD_K_MODE   @"SPD_mode"      // 0 tung cau, 1 tich luy (stream giu sang), 2 danh sach
-#define SPD_K_AUTO   @"SPD_auto"      // tu mo khi vao Now Playing
-#define SPD_K_AMBIENT @"SPD_ambient"  // mau nen theo anh bia
-#define SPD_K_HANDLE @"SPD_handle"    // hien nut ♪ noi
-#define SPD_K_FONT   @"SPD_font"
-#define SPD_K_OFFSET @"SPD_offset"    // ms
-#define SPD_K_DUMP   @"SPD_dump"      // tu ghi dump class/view
+#define SPD_K_MODE    @"SPD_mode"      // 0 tung cau, 1 tich luy, 2 danh sach, 3 tung chu
+#define SPD_K_AUTO    @"SPD_auto"      // tu mo khi vao Now Playing
+#define SPD_K_AMBIENT @"SPD_ambient"   // mau nen theo anh bia
+#define SPD_K_MOTION  @"SPD_motion"    // nen chuyen dong nhe
+#define SPD_K_HANDLE  @"SPD_handle"    // hien nut noi
+#define SPD_K_FONT    @"SPD_font"
+#define SPD_K_OFFSET  @"SPD_offset"    // ms
+#define SPD_K_DUMP    @"SPD_dump"      // tu ghi dump class/view
 
-typedef NS_ENUM(NSInteger, SPDLyricMode) { SPDLyricModeSingle = 0, SPDLyricModeStream = 1, SPDLyricModeList = 2 };
+typedef NS_ENUM(NSInteger, SPDLyricMode) {
+    SPDLyricModeSingle = 0, SPDLyricModeStream = 1, SPDLyricModeList = 2, SPDLyricModeWord = 3
+};
 
 @interface SPDPrefs : NSObject
 + (BOOL)boolForKey:(NSString *)k;

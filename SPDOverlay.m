@@ -7,11 +7,11 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
-#define SPD_GREEN [UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]
-
 static NSString *const kContainerClass = @"SPTNowPlayingContainerViewController";
 static NSString *const kCarouselClass  = @"SPTNowPlayingCarouselAreaViewController";
 static NSString *const kNavBarClass    = @"SPTNowPlayingNavigationBarViewController";
+static NSString *const kSettingsRoot   = @"RootSettingsViewController";
+static const NSInteger kRowTag = 0x5DEC;
 
 static UIFont *SPDRowFont(void) { return [UIFont systemFontOfSize:MAX(16, round([SPDPrefs fontSize] * 0.7))]; }
 
@@ -44,10 +44,10 @@ static UIImage *SPDIcon(int kind, CGFloat s) {
         [p closePath];
     };
     switch (kind) {
-        case 0: tri(.28, .15, .28, .85, .85, .5); break;
+        case 0: tri(.30, .16, .30, .84, .84, .5); break;
         case 1:
-            [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .22, s * .15, s * .18, s * .7)]];
-            [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .60, s * .15, s * .18, s * .7)]];
+            [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .24, s * .16, s * .17, s * .68)]];
+            [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .59, s * .16, s * .17, s * .68)]];
             break;
         case 2:
             [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .15, s * .18, s * .1, s * .64)]];
@@ -67,6 +67,15 @@ static UIImage *SPDIcon(int kind, CGFloat s) {
     UIImage *i = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static UIImage *SPDThumb(CGFloat d) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(d, d), NO, 0);
+    [[UIColor whiteColor] setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, d, d)] fill];
+    UIImage *i = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return i;
 }
 
 static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r) {
@@ -95,9 +104,36 @@ static NSInteger SPDIndex(NSArray *l, NSTimeInterval t) {
     return r;
 }
 
-static UIColor *SPDDominant(UIImage *img) {
+// ---- Ambient: bang mau 3 mau tu anh bia ----
+static void SPDHSV(double r, double g, double b, double *h, double *s, double *v) {
+    double mx = MAX(r, MAX(g, b)), mn = MIN(r, MIN(g, b)), d = mx - mn;
+    *v = mx; *s = mx > 0 ? d / mx : 0;
+    double hh = 0;
+    if (d > 0) {
+        if (mx == r) hh = fmod((g - b) / d, 6);
+        else if (mx == g) hh = (b - r) / d + 2;
+        else hh = (r - g) / d + 4;
+        hh /= 6; if (hh < 0) hh += 1;
+    }
+    *h = hh;
+}
+
+static UIColor *SPDShift(UIColor *c, CGFloat dh) {
+    CGFloat h, s, b, a;
+    if (![c getHue:&h saturation:&s brightness:&b alpha:&a]) return c;
+    h += dh; if (h < 0) h += 1; if (h > 1) h -= 1;
+    return [UIColor colorWithHue:h saturation:s brightness:b alpha:1];
+}
+
+static UIColor *SPDTone(UIColor *c, CGFloat bright, CGFloat satMul) {
+    CGFloat h, s, b, a;
+    if (![c getHue:&h saturation:&s brightness:&b alpha:&a]) return c;
+    return [UIColor colorWithHue:h saturation:MIN(1, s * satMul) brightness:bright alpha:1];
+}
+
+static NSArray *SPDPalette(UIImage *img) {
     if (!img.CGImage) return nil;
-    enum { N = 8 };
+    enum { N = 12 };
     uint8_t px[N * N * 4];
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef c = CGBitmapContextCreate(px, N, N, 8, N * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
@@ -105,21 +141,40 @@ static UIColor *SPDDominant(UIImage *img) {
     if (!c) return nil;
     CGContextDrawImage(c, CGRectMake(0, 0, N, N), img.CGImage);
     CGContextRelease(c);
-    double r = 0, g = 0, b = 0, ws = 0;
+    double sr[12] = {0}, sg[12] = {0}, sb[12] = {0}, sw[12] = {0};
     for (int i = 0; i < N * N; i++) {
-        double R = px[i * 4] / 255.0, G = px[i * 4 + 1] / 255.0, B = px[i * 4 + 2] / 255.0;
-        double mx = MAX(R, MAX(G, B)), mn = MIN(R, MIN(G, B));
-        double sat = mx > 0 ? (mx - mn) / mx : 0;
-        double w = 0.05 + sat * mx;
-        r += R * w; g += G * w; b += B * w; ws += w;
+        double R = px[i * 4] / 255.0, G = px[i * 4 + 1] / 255.0, B = px[i * 4 + 2] / 255.0, h, s, v;
+        SPDHSV(R, G, B, &h, &s, &v);
+        double w = 0.02 + s * v * (v > 0.12 ? 1 : 0.15);
+        int bin = MIN(11, (int)(h * 12));
+        sr[bin] += R * w; sg[bin] += G * w; sb[bin] += B * w; sw[bin] += w;
     }
-    return [UIColor colorWithRed:r / ws green:g / ws blue:b / ws alpha:1];
+    int b1 = 0;
+    for (int i = 1; i < 12; i++) if (sw[i] > sw[b1]) b1 = i;
+    if (sw[b1] <= 0) return nil;
+    #define SPD_DIST(a, b) MIN(abs((a) - (b)), 12 - abs((a) - (b)))
+    int b2 = -1, b3 = -1;
+    for (int i = 0; i < 12; i++)
+        if (SPD_DIST(i, b1) >= 2 && sw[i] > sw[b1] * 0.12 && (b2 < 0 || sw[i] > sw[b2])) b2 = i;
+    for (int i = 0; i < 12; i++)
+        if (i != b2 && SPD_DIST(i, b1) >= 2 && (b2 < 0 || SPD_DIST(i, b2) >= 2) && sw[i] > sw[b1] * 0.12 && (b3 < 0 || sw[i] > sw[b3])) b3 = i;
+    UIColor *(^col)(int) = ^UIColor *(int k) { return [UIColor colorWithRed:sr[k] / sw[k] green:sg[k] / sw[k] blue:sb[k] / sw[k] alpha:1]; };
+    UIColor *c1 = col(b1);
+    UIColor *c2 = b2 >= 0 ? col(b2) : SPDShift(c1, 0.07);
+    UIColor *c3 = b3 >= 0 ? col(b3) : SPDShift(c1, -0.07);
+    return @[ c1, c2, c3 ];
 }
 
-static UIColor *SPDTone(UIColor *c, CGFloat bright, CGFloat satMul) {
-    CGFloat h, s, b, a;
-    if (![c getHue:&h saturation:&s brightness:&b alpha:&a]) return c;
-    return [UIColor colorWithHue:h saturation:MIN(1, s * satMul) brightness:bright alpha:1];
+static void SPDSetColors(CAGradientLayer *l, NSArray *nw) {
+    NSArray *old = l.colors;
+    l.colors = nw;
+    CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:@"colors"];
+    an.fromValue = old; an.toValue = nw; an.duration = 0.9;
+    [l addAnimation:an forKey:@"c"];
+}
+
+static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
+    return @[ (id)[c colorWithAlphaComponent:alpha].CGColor, (id)[c colorWithAlphaComponent:0].CGColor ];
 }
 
 static void SPDLogClass(NSString *n) {
@@ -178,6 +233,15 @@ static UITableView *SPDFindTable(UIView *v) {
     return nil;
 }
 
+static UILabel *SPDFirstLabel(UIView *v) {
+    if ([v isKindOfClass:[UILabel class]] && ((UILabel *)v).text.length) return (UILabel *)v;
+    for (UIView *s in v.subviews) {
+        UILabel *l = SPDFirstLabel(s);
+        if (l) return l;
+    }
+    return nil;
+}
+
 #pragma mark - Lyric cell
 
 @interface SPDLyricCell : UITableViewCell
@@ -213,10 +277,12 @@ static UITableView *SPDFindTable(UIView *v) {
 
 @implementation SPDPanel {
     CAGradientLayer *_bg;
+    NSArray *_blobs;
     UIImageView *_art;
-    UILabel *_title, *_artist, *_cur, *_tot, *_status, *_big;
+    UILabel *_title, *_artist, *_cur, *_tot, *_status, *_big, *_nextL;
+    UIView *_bigBox;
     UISlider *_slider;
-    UIButton *_play, *_prev, *_next, *_back, *_fwd, *_close, *_mode, *_gear;
+    UIButton *_play, *_prev, *_next, *_back, *_fwd, *_close, *_mode;
     UITableView *_table;
     NSArray *_lines;
     BOOL _synced, _dragging, _active, _dirty;
@@ -225,7 +291,8 @@ static UITableView *SPDFindTable(UIView *v) {
     NSTimer *_timer;
     NSString *_loadKey;
     UIImage *_shownArt, *_ambientSrc, *_icoPlay, *_icoPause;
-    CGFloat _artSide, _hW;
+    CGFloat _artSide, _hW, _lastW, _lastH;
+    NSTimeInterval _curT;
     NSMutableDictionary *_heights;
     NSDate *_userUntil;
 }
@@ -256,27 +323,51 @@ static UITableView *SPDFindTable(UIView *v) {
     if (!(self = [super initWithFrame:f])) return nil;
     self.backgroundColor = [UIColor blackColor];
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
     _bg = [CAGradientLayer layer];
     _bg.colors = @[ (id)[UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1].CGColor,
                     (id)[UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1].CGColor ];
     [self.layer insertSublayer:_bg atIndex:0];
+    NSMutableArray *bl = [NSMutableArray array];
+    CALayer *prev = _bg;
+    for (int i = 0; i < 3; i++) {
+        CAGradientLayer *b = [CAGradientLayer layer];
+        b.type = @"radial";
+        b.startPoint = CGPointMake(.5, .5);
+        b.endPoint = CGPointMake(1, 1);
+        b.colors = SPDBlobColors([UIColor colorWithRed:.25 green:.3 blue:.55 alpha:1], .14);
+        b.shouldRasterize = YES;
+        b.rasterizationScale = [UIScreen mainScreen].scale;
+        [self.layer insertSublayer:b above:prev];
+        prev = b;
+        [bl addObject:b];
+    }
+    _blobs = bl;
 
     _heights = [NSMutableDictionary new];
     _idx = -1; _lastSec = -1; _dirty = YES;
     _icoPlay = SPDIcon(0, 34); _icoPause = SPDIcon(1, 34);
 
     _art = [UIImageView new];
+    _art.layer.shadowColor = [UIColor blackColor].CGColor;
+    _art.layer.shadowOpacity = .45;
+    _art.layer.shadowRadius = 22;
+    _art.layer.shadowOffset = CGSizeMake(0, 12);
     [self addSubview:_art];
-    _title = [self lab:20 bold:YES alpha:1];
-    _artist = [self lab:15 bold:NO alpha:.7];
-    _cur = [self lab:11 bold:NO alpha:.6];
-    _tot = [self lab:11 bold:NO alpha:.6];
+    _title = [self lab:24 bold:YES alpha:1];
+    _artist = [self lab:17 bold:NO alpha:.7];
+    _cur = [self lab:12 bold:NO alpha:.6];
+    _tot = [self lab:12 bold:NO alpha:.6];
+    _cur.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
+    _tot.font = _cur.font;
     _tot.textAlignment = NSTextAlignmentRight;
     _cur.text = @"0:00"; _tot.text = @"0:00";
 
     _slider = [UISlider new];
-    _slider.minimumTrackTintColor = SPD_GREEN;
+    _slider.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:.92];
     _slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:.25];
+    [_slider setThumbImage:SPDThumb(12) forState:UIControlStateNormal];
+    [_slider setThumbImage:SPDThumb(20) forState:UIControlStateHighlighted];
     [_slider addTarget:self action:@selector(sDown) forControlEvents:UIControlEventTouchDown];
     [_slider addTarget:self action:@selector(sChg) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(sUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
@@ -285,11 +376,12 @@ static UITableView *SPDFindTable(UIView *v) {
     _back = [self btn:nil title:@"-15s" sel:@selector(onBack)];
     _prev = [self btn:SPDIcon(2, 28) title:nil sel:@selector(onPrev)];
     _play = [self btn:_icoPlay title:nil sel:@selector(onPlay)];
+    _play.tintColor = [UIColor blackColor];
+    _play.backgroundColor = [UIColor whiteColor];
+    _play.layer.cornerRadius = 32;
     _next = [self btn:SPDIcon(3, 28) title:nil sel:@selector(onNext)];
     _fwd  = [self btn:nil title:@"+15s" sel:@selector(onFwd)];
     _close = [self btn:SPDIcon(4, 30) title:nil sel:@selector(onClose)];
-    _gear = [self btn:nil title:@"Cài đặt" sel:@selector(onGear)];
-    _gear.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
     _mode = [self btn:nil title:@"" sel:@selector(onMode)];
     _mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
 
@@ -300,14 +392,24 @@ static UITableView *SPDFindTable(UIView *v) {
     _table.dataSource = self; _table.delegate = self;
     [self addSubview:_table];
 
+    _bigBox = [UIView new];
+    _bigBox.backgroundColor = [UIColor clearColor];
+    _bigBox.hidden = YES;
+    [self addSubview:_bigBox];
     _big = [UILabel new];
     _big.numberOfLines = 0;
     _big.textAlignment = NSTextAlignmentCenter;
     _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
     _big.textColor = [UIColor whiteColor];
     _big.backgroundColor = [UIColor clearColor];
-    _big.hidden = YES;
-    [self addSubview:_big];
+    [_bigBox addSubview:_big];
+    _nextL = [UILabel new];
+    _nextL.numberOfLines = 0;
+    _nextL.textAlignment = NSTextAlignmentCenter;
+    _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
+    _nextL.textColor = [UIColor colorWithWhite:1 alpha:.35];
+    _nextL.backgroundColor = [UIColor clearColor];
+    [_bigBox addSubview:_nextL];
 
     _status = [UILabel new];
     _status.textAlignment = NSTextAlignmentCenter;
@@ -329,33 +431,47 @@ static UITableView *SPDFindTable(UIView *v) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, m = 24, top = 60;
+
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bg.frame = self.bounds;
+    CGFloat S = MAX(W, H) * 1.15;
+    CGPoint ps[3] = { CGPointMake(W * .12, H * .12), CGPointMake(W * .92, H * .38), CGPointMake(W * .5, H * 1.0) };
+    for (int i = 0; i < 3; i++) {
+        CALayer *b = _blobs[i];
+        b.bounds = CGRectMake(0, 0, S, S);
+        b.position = ps[i];
+    }
     [CATransaction commit];
+    if (fabs(W - _lastW) > 1 || fabs(H - _lastH) > 1) { _lastW = W; _lastH = H; [self updateMotion]; }
 
-    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, m = 24, top = 60;
     CGFloat leftW = MIN(380, floor(W * 0.42));
     CGFloat inner = leftW - m * 2;
-    CGFloat fixedH = 164;
+    CGFloat fixedH = 202;
     CGFloat avail = H - top - m;
     CGFloat side = MAX(60, MIN(inner, avail - fixedH));
     CGFloat y = top + MAX(0, (avail - (side + fixedH)) / 2);
     _close.frame = CGRectMake(10, 14, 44, 44);
-    _gear.frame = CGRectMake(W - m - 100, 16, 100, 36);
-    _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side); y += side + 12;
-    _title.frame = CGRectMake(m, y, inner, 24); y += 24;
-    _artist.frame = CGRectMake(m, y, inner, 18); y += 18 + 10;
+    _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side);
+    _art.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_art.bounds cornerRadius:12].CGPath;
+    y += side + 14;
+    _title.frame = CGRectMake(m, y, inner, 30); y += 30;
+    _artist.frame = CGRectMake(m, y, inner, 22); y += 22 + 14;
     _slider.frame = CGRectMake(m, y, inner, 28); y += 28;
     _cur.frame = CGRectMake(m, y, inner / 2, 16);
-    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + 8;
+    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + 6;
     CGFloat bw = inner / 5;
-    UIButton *bs[5] = { _back, _prev, _play, _next, _fwd };
-    for (int i = 0; i < 5; i++) bs[i].frame = CGRectMake(m + bw * i, y, bw, 48);
+    _back.frame = CGRectMake(m, y + 12, bw, 48);
+    _prev.frame = CGRectMake(m + bw, y + 12, bw, 48);
+    _play.frame = CGRectMake(m + bw * 2 + (bw - 64) / 2, y + 4, 64, 64);
+    _next.frame = CGRectMake(m + bw * 3, y + 12, bw, 48);
+    _fwd.frame = CGRectMake(m + bw * 4, y + 12, bw, 48);
 
     CGRect tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - m, H);
     _table.frame = tf;
-    _big.frame = CGRectInset(tf, 24, 70);
+    _bigBox.frame = CGRectInset(tf, 24, 70);
+    [self layoutBig];
     _status.frame = CGRectInset(tf, 20, 0);
     _mode.frame = CGRectMake(W - m - 120, H - 56, 120, 36);
     CGFloat ins = MAX(0, H / 2 - 20);
@@ -378,31 +494,50 @@ static UITableView *SPDFindTable(UIView *v) {
         [self applyMode];
         [self onState];
     }
+    [self updateMotion];
     [self syncTimer];
+}
+
+// Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien)
+- (void)updateMotion {
+    BOOL on = _active && [SPDPrefs boolForKey:SPD_K_MOTION];
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    NSArray *dur = @[ @17, @23, @29 ];
+    for (int i = 0; i < 3; i++) {
+        CALayer *b = _blobs[i];
+        [b removeAnimationForKey:@"mv"];
+        if (!on) continue;
+        CGPoint p = b.position;
+        CGFloat dx = W * 0.10 * (i == 1 ? -1 : 1), dy = H * 0.08 * (i == 2 ? -1 : 1);
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position"];
+        a.fromValue = [NSValue valueWithCGPoint:CGPointMake(p.x - dx, p.y - dy)];
+        a.toValue = [NSValue valueWithCGPoint:CGPointMake(p.x + dx, p.y + dy)];
+        a.duration = [dur[i] doubleValue];
+        a.autoreverses = YES;
+        a.repeatCount = HUGE_VALF;
+        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [b addAnimation:a forKey:@"mv"];
+    }
 }
 
 - (void)applyAmbient:(UIImage *)a force:(BOOL)force {
     if (!force && a == _ambientSrc) return;
     _ambientSrc = a;
-    UIColor *dom = ([SPDPrefs boolForKey:SPD_K_AMBIENT] && a) ? SPDDominant(a) : nil;
-    UIColor *top, *bot, *acc;
-    if (dom) {
-        top = SPDTone(dom, .45, 1.1);
-        bot = SPDTone(dom, .10, 1.0);
-        CGFloat h, s, b, al;
-        [dom getHue:&h saturation:&s brightness:&b alpha:&al];
-        acc = s < .15 ? [UIColor colorWithWhite:.95 alpha:1] : SPDTone(dom, .95, 1.2);
+    NSArray *pal = ([SPDPrefs boolForKey:SPD_K_AMBIENT] && a) ? SPDPalette(a) : nil;
+    NSArray *topbot, *bc, *al;
+    if (pal) {
+        topbot = @[ (id)SPDTone(pal[0], .32, 1.0).CGColor, (id)SPDTone(pal[0], .06, .9).CGColor ];
+        bc = @[ SPDTone(pal[0], .85, 1.1), SPDTone(pal[1], .80, 1.1), SPDTone(pal[2], .75, 1.1) ];
+        al = @[ @.55, @.50, @.45 ];
     } else {
-        top = [UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1];
-        bot = [UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1];
-        acc = SPD_GREEN;
+        topbot = @[ (id)[UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1].CGColor,
+                    (id)[UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1].CGColor ];
+        UIColor *d = [UIColor colorWithRed:.25 green:.3 blue:.55 alpha:1];
+        bc = @[ d, d, d ];
+        al = @[ @.14, @.14, @.14 ];
     }
-    NSArray *old = _bg.colors, *nw = @[ (id)top.CGColor, (id)bot.CGColor ];
-    _bg.colors = nw;
-    CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:@"colors"];
-    an.fromValue = old; an.toValue = nw; an.duration = 0.8;
-    [_bg addAnimation:an forKey:@"ambient"];
-    _slider.minimumTrackTintColor = acc;
+    SPDSetColors(_bg, topbot);
+    for (int i = 0; i < 3; i++) SPDSetColors(_blobs[i], SPDBlobColors(bc[i], [al[i] doubleValue]));
 }
 
 - (void)refreshArt {
@@ -440,19 +575,22 @@ static UITableView *SPDFindTable(UIView *v) {
 
 - (void)onPrefs {
     _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
+    _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
     [_heights removeAllObjects];
     [self applyAmbient:[SPDMedia shared].artwork force:YES];
+    [self updateMotion];
     [self applyMode];
+    [self syncTimer];
 }
 
 - (void)syncTimer {
     BOOL want = _active && [SPDMedia shared].playing &&
                 [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+    NSTimeInterval iv = ([SPDPrefs mode] == SPDLyricModeWord) ? 0.1 : 0.3;
+    if (_timer && (!want || fabs(_timer.timeInterval - iv) > 0.01)) { [_timer invalidate]; _timer = nil; }
     if (want && !_timer) {
-        _timer = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(tick) userInfo:nil repeats:YES];
-        _timer.tolerance = 0.1;
-    } else if (!want && _timer) {
-        [_timer invalidate]; _timer = nil;
+        _timer = [NSTimer scheduledTimerWithTimeInterval:iv target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        _timer.tolerance = iv / 3;
     }
 }
 
@@ -462,7 +600,8 @@ static UITableView *SPDFindTable(UIView *v) {
 
 - (NSInteger)rowCount {
     if (!_lines.count) return 0;
-    if ([self effMode] == SPDLyricModeStream) return MAX(0, _idx + 1);
+    SPDLyricMode m = [self effMode];
+    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return MAX(0, _idx + 1);
     return _lines.count;
 }
 
@@ -470,9 +609,9 @@ static UITableView *SPDFindTable(UIView *v) {
     BOOL has = _lines.count > 0;
     SPDLyricMode m = [self effMode];
     _table.hidden = !has || m == SPDLyricModeSingle;
-    _big.hidden = !(has && m == SPDLyricModeSingle);
+    _bigBox.hidden = !(has && m == SPDLyricModeSingle);
     _mode.hidden = !(has && _synced);
-    NSString *t = @[ @"Từng câu", @"Tích lũy", @"Danh sách" ][[SPDPrefs mode]];
+    NSString *t = @[ @"Từng câu", @"Tích lũy", @"Danh sách", @"Từng chữ" ][[SPDPrefs mode]];
     [_mode setTitle:t forState:UIControlStateNormal];
     [_table reloadData];
     if (m == SPDLyricModeSingle) [self updateBig:NO];
@@ -481,24 +620,82 @@ static UITableView *SPDFindTable(UIView *v) {
                       atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
 }
 
-- (void)updateBig:(BOOL)anim {
-    NSString *t = (_idx >= 0 && _idx < (NSInteger)_lines.count) ? ((SPDLine *)_lines[_idx]).text : @"\u266A";
-    if ([_big.text isEqualToString:t]) return;
-    if (anim && !_big.hidden) {
-        [UIView transitionWithView:_big duration:.35 options:UIViewAnimationOptionTransitionCrossDissolve
-                        animations:^{ self->_big.text = t; } completion:nil];
-    } else _big.text = t;
+- (void)layoutBig {
+    CGFloat w = _bigBox.bounds.size.width, H = _bigBox.bounds.size.height;
+    if (w < 10) return;
+    CGSize s1 = _big.text.length ? [_big sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)] : CGSizeZero;
+    CGSize s2 = _nextL.text.length ? [_nextL sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)] : CGSizeZero;
+    CGFloat total = s1.height + (s2.height > 0 ? 28 + s2.height : 0);
+    CGFloat y = MAX(0, (H - total) / 2);
+    _big.frame = CGRectMake(0, y, w, s1.height);
+    _nextL.frame = CGRectMake(0, y + s1.height + 28, w, s2.height);
 }
 
-- (void)onMode { [SPDPrefs setInt:([SPDPrefs mode] + 1) % 3 forKey:SPD_K_MODE]; }
+- (void)updateBig:(BOOL)anim {
+    NSInteger ni = _idx + 1;
+    NSString *t = (_idx >= 0 && _idx < (NSInteger)_lines.count) ? ((SPDLine *)_lines[_idx]).text : @"\u266A";
+    NSString *nx = (ni >= 0 && ni < (NSInteger)_lines.count) ? ((SPDLine *)_lines[ni]).text : @"";
+    if ([_big.text isEqualToString:t] && [_nextL.text isEqualToString:nx]) return;
+    void (^set)(void) = ^{ self->_big.text = t; self->_nextL.text = nx; [self layoutBig]; };
+    if (anim && !_bigBox.hidden)
+        [UIView transitionWithView:_bigBox duration:.4 options:UIViewAnimationOptionTransitionCrossDissolve animations:set completion:nil];
+    else set();
+}
+
+// Che do "Tung chu": chu hien dan theo nhip hat trong dong hien tai, dong da hat giu nguyen
+- (NSAttributedString *)wordAttr:(NSInteger)row t:(NSTimeInterval)tt {
+    NSString *s = ((SPDLine *)_lines[row]).text;
+    NSTimeInterval st = ((SPDLine *)_lines[row]).time;
+    NSTimeInterval en = (row + 1 < (NSInteger)_lines.count) ? ((SPDLine *)_lines[row + 1]).time : st + 4;
+    NSTimeInterval span = MAX(0.4, en - st);
+    CGFloat frac = MIN(1, MAX(0, (tt - st) / (span * 0.85)));
+    NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:s
+        attributes:@{ NSFontAttributeName: SPDRowFont(), NSForegroundColorAttributeName: [UIColor clearColor] }];
+    NSMutableArray *rs = [NSMutableArray array];
+    [s enumerateSubstringsInRange:NSMakeRange(0, s.length)
+                          options:NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired
+                       usingBlock:^(NSString *w, NSRange r, NSRange er, BOOL *stop) { [rs addObject:[NSValue valueWithRange:r]]; }];
+    if (!rs.count) rs = [NSMutableArray arrayWithObject:[NSValue valueWithRange:NSMakeRange(0, s.length)]];
+    double total = 0;
+    for (NSValue *v in rs) total += [v rangeValue].length + 1;
+    double p = frac * total, cum = 0;
+    NSUInteger pos = 0;
+    for (NSValue *v in rs) {
+        NSRange r = [v rangeValue];
+        double w = r.length + 1;
+        NSRange reg = NSMakeRange(pos, NSMaxRange(r) - pos);
+        if (cum + w <= p) {
+            [as addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor] range:reg];
+            pos = NSMaxRange(r);
+        } else {
+            if (cum < p) [as addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:1 alpha:(p - cum) / w] range:reg];
+            break;
+        }
+        cum += w;
+    }
+    if (frac >= 1) [as addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor] range:NSMakeRange(0, s.length)];
+    return as;
+}
+
+- (void)styleCell:(SPDLyricCell *)c row:(NSInteger)r {
+    c.lbl.font = SPDRowFont();
+    if (_synced && [self effMode] == SPDLyricModeWord && r == _idx) {
+        c.lbl.attributedText = [self wordAttr:r t:_curT];
+    } else {
+        c.lbl.attributedText = nil;
+        c.lbl.text = ((SPDLine *)_lines[r]).text;
+        c.lbl.textColor = [self colorForRow:r];
+    }
+}
+
+- (void)onMode { [SPDPrefs setInt:([SPDPrefs mode] + 1) % 4 forKey:SPD_K_MODE]; }
 - (void)onClose { [SPDOverlay closeAndLeave]; }
-- (void)onGear { [SPDOverlay showSettings]; }
 
 - (void)reload {
     _dirty = NO;
     SPDMedia *m = [SPDMedia shared];
     _lines = nil; _synced = NO; _idx = -1; _lastSec = -1;
-    _big.text = nil;
+    _big.text = nil; _nextL.text = nil;
     [_heights removeAllObjects];
     [self applyMode];
     [self refreshMeta];
@@ -526,7 +723,7 @@ static UITableView *SPDFindTable(UIView *v) {
 - (UIColor *)colorForRow:(NSInteger)r {
     SPDLyricMode m = [self effMode];
     if (!_synced) return [UIColor colorWithWhite:1 alpha:.85];
-    if (m == SPDLyricModeStream) return r == _idx ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.8];
+    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return r == _idx ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.8];
     return r == _idx ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.4];
 }
 
@@ -537,27 +734,31 @@ static UITableView *SPDFindTable(UIView *v) {
     int s = (int)t;
     if (s != _lastSec) { _lastSec = s; _cur.text = SPDFmt(t); }
     if (_synced && _lines.count) {
-        NSInteger i = SPDIndex(_lines, t + 0.2 + [SPDPrefs offsetMs] / 1000.0);
+        NSTimeInterval tt = t + 0.2 + [SPDPrefs offsetMs] / 1000.0;
+        _curT = tt;
+        NSInteger i = SPDIndex(_lines, tt);
+        SPDLyricMode mode = [self effMode];
         if (i != _idx) {
             NSInteger old = _idx;
             _idx = i;
-            SPDLyricMode mode = [self effMode];
-            if (mode == SPDLyricModeSingle) { if (!_big.hidden) [self updateBig:YES]; }
+            if (mode == SPDLyricModeSingle) { if (!_bigBox.hidden) [self updateBig:YES]; }
             else if (!_table.hidden) {
-                if (mode == SPDLyricModeStream) {
+                if (mode == SPDLyricModeStream || mode == SPDLyricModeWord) {
                     if (i == old + 1 && i >= 0 && [_table numberOfRowsInSection:0] == i)
                         [_table insertRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:i inSection:0] ] withRowAnimation:UITableViewRowAnimationFade];
                     else [_table reloadData];
                 }
-                for (NSIndexPath *ip in [_table indexPathsForVisibleRows]) {
-                    SPDLyricCell *c = (SPDLyricCell *)[_table cellForRowAtIndexPath:ip];
-                    c.lbl.textColor = [self colorForRow:ip.row];
-                }
+                for (NSIndexPath *ip in [_table indexPathsForVisibleRows])
+                    [self styleCell:(SPDLyricCell *)[_table cellForRowAtIndexPath:ip] row:ip.row];
                 NSInteger rc = [self rowCount];
                 if (i >= 0 && rc > 0 && [_userUntil timeIntervalSinceNow] <= 0)
                     [_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:MIN(i, rc - 1) inSection:0]
                                   atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
             }
+        }
+        if (mode == SPDLyricModeWord && _idx >= 0 && !_table.hidden) {
+            SPDLyricCell *c = (SPDLyricCell *)[_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:_idx inSection:0]];
+            if (c) c.lbl.attributedText = [self wordAttr:_idx t:tt];
         }
     }
 }
@@ -593,9 +794,7 @@ static UITableView *SPDFindTable(UIView *v) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     SPDLyricCell *c = [t dequeueReusableCellWithIdentifier:@"l"];
     if (!c) c = [[SPDLyricCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"l"];
-    c.lbl.font = SPDRowFont();
-    c.lbl.text = ((SPDLine *)_lines[ip.row]).text;
-    c.lbl.textColor = [self colorForRow:ip.row];
+    [self styleCell:c row:ip.row];
     return c;
 }
 
@@ -614,14 +813,11 @@ static UITableView *SPDFindTable(UIView *v) {
 
 static SPDPanel *sPanel;
 static UIButton *sHandle;
-static __weak UIView *sSettings;
-static __weak UIWindow *sTapWin;
 static NSHashTable *sPlayers;                 // container VC dang hien
 static __weak UIViewController *sCarousel;    // carousel anh bia cua Spotify
 static BOOL sAuto, sDumped;
 static NSMapTable *sSeen;                     // anh -> cac bai da thay (phat hien placeholder)
 static NSHashTable *sBlack;                   // anh placeholder
-static char kInjKey;
 
 @implementation SPDOverlay
 
@@ -671,20 +867,10 @@ static char kInjKey;
         [sHandle removeFromSuperview];
     }
     if (sPanel.superview && sPanel.superview != w) { [w addSubview:sPanel]; moved = YES; }
-    if (sSettings.superview && sSettings.superview != w) [w addSubview:sSettings];
-
-    if (w != sTapWin) {   // cham 2 ngon 2 lan -> mo cai dat
-        UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showSettings)];
-        g.numberOfTapsRequired = 2; g.numberOfTouchesRequired = 2;
-        g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO;
-        [w addGestureRecognizer:g];
-        sTapWin = w;
-    }
 
     NSMutableArray *tail = [NSMutableArray array];
     if (sPanel.superview == w) [tail addObject:sPanel];
     if (sHandle.superview == w) [tail addObject:sHandle];
-    if (sSettings.superview == w) [tail addObject:sSettings];
     NSArray *s = w.subviews;
     NSUInteger n = tail.count;
     BOOL ok = s.count >= n;
@@ -704,17 +890,8 @@ static char kInjKey;
     [g setTranslation:CGPointZero inView:v.superview];
 }
 
-+ (void)showSettings {
-    UIWindow *w = [self hostWindow];
-    if (!w || sSettings.superview) return;
-    SPDSettingsView *v = [[SPDSettingsView alloc] initWithFrame:w.bounds];
-    sSettings = v;
-    [w addSubview:v];
-}
-
 #pragma mark Panel show/hide
 
-// Container goc cua Spotify: alpha 0 (khong ve nhung van nap anh/giu layout)
 + (void)setPlayersAlpha:(CGFloat)a {
     for (UIViewController *vc in sPlayers.allObjects) if (vc.isViewLoaded) vc.view.alpha = a;
 }
@@ -769,7 +946,6 @@ static char kInjKey;
 
 #pragma mark Leave Now Playing
 
-// Bam dung nut quay lai cua Spotify (tim trong SPTNowPlayingNavigationBarViewController)
 + (BOOL)triggerBack:(UIViewController *)vc {
     UIViewController *nb = SPDFindChild(vc, kNavBarClass);
     if (!nb || !nb.isViewLoaded) return NO;
@@ -810,14 +986,13 @@ static char kInjKey;
     return NO;
 }
 
-// Nut ⌄: giu panel + container an cho toi khi Spotify roi man hinh (khong lo UI goc)
 + (void)closeAndLeave {
     UIViewController *vc = sPlayers.allObjects.firstObject;
     if (!vc) { sAuto = NO; [self hideAnimated:YES restore:YES]; return; }
     sAuto = YES;
     if (![self triggerBack:vc]) [self dismissFallback:vc];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if ([sPlayers containsObject:vc] && vc.isViewLoaded && vc.view.window) {   // van con -> khoi phuc UI goc
+        if ([sPlayers containsObject:vc] && vc.isViewLoaded && vc.view.window) {
             sAuto = NO;
             [self hideAnimated:YES restore:YES];
         }
@@ -846,7 +1021,7 @@ static char kInjKey;
         CGFloat dx = CGRectGetMidX(r) - ctr.x, dy = CGRectGetMidY(r) - ctr.y;
         d0 = MIN(d0, sqrt(dx * dx + dy * dy));
     }
-    for (NSDictionary *d in all) {   // cac view chong len nhau o cung vi tri trung tam
+    for (NSDictionary *d in all) {
         CGRect r = [d[@"r"] CGRectValue];
         CGFloat dx = CGRectGetMidX(r) - ctr.x, dy = CGRectGetMidY(r) - ctr.y;
         if (sqrt(dx * dx + dy * dy) <= d0 + 40) [cand addObject:d[@"i"]];
@@ -863,45 +1038,60 @@ static char kInjKey;
         NSMutableSet *ks = [sSeen objectForKey:img];
         if (!ks) { ks = [NSMutableSet set]; [sSeen setObject:ks forKey:img]; }
         [ks addObject:key];
-        if (ks.count >= 2) [sBlack addObject:img];          // cung 1 anh o nhieu bai -> placeholder
+        if (ks.count >= 2) [sBlack addObject:img];
         if ([sBlack containsObject:img]) continue;
-        if (MIN(img.size.width, img.size.height) * img.scale < 280) continue;   // qua nho -> khong phai bia that
+        if (MIN(img.size.width, img.size.height) * img.scale < 280) continue;
         best = img; break;
     }
     if (best) [[SPDMedia shared] spd_setArtworkFromUI:best];
 }
 
-#pragma mark Spotify settings injection
+#pragma mark Spotify settings integration
 
-+ (void)injectSettings:(UIViewController *)vc {
-    NSString *n = NSStringFromClass([vc class]);
-    if ([n hasPrefix:@"SPD"] || [n rangeOfString:@"ViewController"].location == NSNotFound) return;
-    if ([n rangeOfString:@"Settings"].location == NSNotFound && [n rangeOfString:@"Preferences"].location == NSNotFound) return;
-    if ([n rangeOfString:@"NowPlaying"].location != NSNotFound || !vc.isViewLoaded) return;
-    if (objc_getAssociatedObject(vc, &kInjKey)) return;
+// Them 1 dong "SpotifyDeco" y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
+// Bam vao -> push trang cai dat native vao navigation cua Spotify.
++ (void)openSettings:(UIButton *)b {
+    UIResponder *r = b;
+    while (r && ![r isKindOfClass:[UIViewController class]]) r = [r nextResponder];
+    UIViewController *vc = (UIViewController *)r;
+    SPDSettingsViewController *s = [SPDSettingsViewController new];
+    if (vc.navigationController) [vc.navigationController pushViewController:s animated:YES];
+    else if (vc) [vc presentViewController:s animated:YES completion:nil];
+}
+
++ (void)injectSettings:(UIViewController *)vc attempt:(int)k {
+    if (![NSStringFromClass([vc class]) isEqualToString:kSettingsRoot] || !vc.isViewLoaded) return;
     UITableView *tv = SPDFindTable(vc.view);
-    if (!tv) return;
-    objc_setAssociatedObject(vc, &kInjKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!tv || [tv viewWithTag:kRowTag]) return;
+    UITableViewCell *cell = nil;
+    UILabel *ref = nil;
+    for (UITableViewCell *c in tv.visibleCells) { ref = SPDFirstLabel(c); if (ref) { cell = c; break; } }
+    if (!ref && k < 8) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self injectSettings:vc attempt:k + 1]; });
+        return;
+    }
     CGFloat W = tv.bounds.size.width;
+    CGFloat rowH = cell ? cell.frame.size.height : 56;
+    CGFloat inset = ref ? [ref convertRect:ref.bounds toView:cell].origin.x : 20;
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.frame = CGRectMake(0, 0, W, 56);
+    b.tag = kRowTag;
+    b.frame = CGRectMake(0, 0, W, rowH);
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    b.backgroundColor = [UIColor colorWithWhite:.16 alpha:1];
     b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    b.contentEdgeInsets = UIEdgeInsetsMake(0, 20, 0, 0);
-    b.titleLabel.font = [UIFont systemFontOfSize:17];
-    [b setTitle:@"SpotifyDeco — Cài đặt  ›" forState:UIControlStateNormal];
-    [b setTitleColor:SPD_GREEN forState:UIControlStateNormal];
-    [b addTarget:self action:@selector(showSettings) forControlEvents:UIControlEventTouchUpInside];
-    UIView *h = tv.tableHeaderView;
-    if (h) {
-        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 56 + h.frame.size.height)];
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, inset, 0, 0);
+    b.titleLabel.font = ref ? ref.font : [UIFont systemFontOfSize:17];
+    [b setTitle:@"SpotifyDeco" forState:UIControlStateNormal];
+    [b setTitleColor:(ref && ref.textColor) ? ref.textColor : [UIColor whiteColor] forState:UIControlStateNormal];
+    [b addTarget:self action:@selector(openSettings:) forControlEvents:UIControlEventTouchUpInside];
+    UIView *f = tv.tableFooterView;
+    if (f && f.frame.size.height > 1) {
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, rowH + f.frame.size.height)];
         box.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-        h.frame = CGRectMake(0, 56, W, h.frame.size.height);
+        f.frame = CGRectMake(0, rowH, W, f.frame.size.height);
         [box addSubview:b];
-        [box addSubview:h];
-        tv.tableHeaderView = box;
-    } else tv.tableHeaderView = b;
+        [box addSubview:f];
+        tv.tableFooterView = box;
+    } else tv.tableFooterView = b;
 }
 
 #pragma mark Controller events
@@ -911,7 +1101,7 @@ static char kInjKey;
     if (e == 2) {
         NSString *l = n.lowercaseString;
         if ([l rangeOfString:@"play"].location != NSNotFound || [l rangeOfString:@"setting"].location != NSNotFound) SPDLogClass(n);
-        [self injectSettings:vc];
+        if ([n isEqualToString:kSettingsRoot]) [self injectSettings:vc attempt:0];
     }
 
     if ([n isEqualToString:kCarouselClass]) {
@@ -922,7 +1112,7 @@ static char kInjKey;
 
     if (!sPlayers) sPlayers = [NSHashTable weakObjectsHashTable];
     switch (e) {
-        case 1:   // willAppear: phu panel ngay, truoc khi UI goc kip hien
+        case 1:
         case 2:
             [sPlayers addObject:vc];
             if ([SPDPrefs boolForKey:SPD_K_AUTO]) { sAuto = YES; [self showAnimated:NO]; }
@@ -936,10 +1126,10 @@ static char kInjKey;
                 }
             }
             break;
-        case 3:   // willDisappear: mo panel de lo man hinh phia sau
+        case 3:
             if (sAuto && sPanel.superview) [self hideAnimated:YES restore:NO];
             break;
-        case 4:   // didDisappear
+        case 4:
             [sPlayers removeObject:vc];
             if (vc.isViewLoaded) vc.view.alpha = 1;
             if (sAuto && sPanel.superview && sPlayers.count == 0) [self hideAnimated:NO restore:NO];

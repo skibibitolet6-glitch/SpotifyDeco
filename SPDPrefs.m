@@ -8,8 +8,8 @@ NSString *const SPDPrefsChangedNotification = @"SPDPrefsChanged";
     static NSUserDefaults *u; static dispatch_once_t o;
     dispatch_once(&o, ^{
         u = [NSUserDefaults standardUserDefaults];
-        [u registerDefaults:@{ SPD_K_MODE: @0, SPD_K_AUTO: @YES, SPD_K_AMBIENT: @YES,
-                               SPD_K_HANDLE: @NO, SPD_K_FONT: @30, SPD_K_OFFSET: @0, SPD_K_DUMP: @YES }];
+        [u registerDefaults:@{ SPD_K_MODE: @0, SPD_K_AUTO: @YES, SPD_K_AMBIENT: @YES, SPD_K_MOTION: @YES,
+                               SPD_K_HANDLE: @NO, SPD_K_FONT: @30, SPD_K_OFFSET: @0, SPD_K_DUMP: @NO }];
     });
     return u;
 }
@@ -25,7 +25,7 @@ NSString *const SPDPrefsChangedNotification = @"SPDPrefsChanged";
 + (void)setBool:(BOOL)v forKey:(NSString *)k { [[self ud] setBool:v forKey:k]; [self post]; }
 + (void)setInt:(NSInteger)v forKey:(NSString *)k { [[self ud] setInteger:v forKey:k]; [self post]; }
 
-+ (SPDLyricMode)mode { return (SPDLyricMode)MAX(0, MIN(2, [self intForKey:SPD_K_MODE])); }
++ (SPDLyricMode)mode { return (SPDLyricMode)MAX(0, MIN(3, [self intForKey:SPD_K_MODE])); }
 + (CGFloat)fontSize { return MAX(20, MIN(52, [self intForKey:SPD_K_FONT])); }
 + (NSInteger)offsetMs { return [self intForKey:SPD_K_OFFSET]; }
 @end

@@ -14,7 +14,7 @@ static void DV(UIView *v, int d, NSMutableString *o) {
         if (c && CFGetTypeID((__bridge CFTypeRef)c) == CGImageGetTypeID())
             [s appendFormat:@" contents=%zux%zu", CGImageGetWidth((__bridge CGImageRef)c), CGImageGetHeight((__bridge CGImageRef)c)];
     }
-    if ([v isKindOfClass:[UILabel class]]) [s appendFormat:@" text='%@'", ((UILabel *)v).text];
+    if ([v isKindOfClass:[UILabel class]]) [s appendFormat:@" text='%@' font=%@", ((UILabel *)v).text, ((UILabel *)v).font];
     if ([v isKindOfClass:[UIScrollView class]]) [s appendFormat:@" content=%@", NSStringFromCGSize(((UIScrollView *)v).contentSize)];
     if ([v isKindOfClass:[UIControl class]]) {
         UIControl *ctl = (UIControl *)v;
@@ -52,6 +52,13 @@ static void DVC(UIViewController *vc, int d, NSMutableString *o) {
     if (vc.presentedViewController) { [o appendFormat:@"%@ (presented)\n", pad]; DVC(vc.presentedViewController, d + 1, o); }
 }
 
+static UIViewController *FindVC(UIViewController *v, NSString *name) {
+    if (!v) return nil;
+    if ([NSStringFromClass([v class]) isEqualToString:name]) return v;
+    for (UIViewController *c in v.childViewControllers) { UIViewController *r = FindVC(c, name); if (r) return r; }
+    return FindVC(v.presentedViewController, name);
+}
+
 @implementation SPDDump
 + (NSString *)dumpWithContainer:(UIViewController *)c {
     NSMutableString *o = [NSMutableString string];
@@ -62,32 +69,35 @@ static void DVC(UIViewController *vc, int d, NSMutableString *o) {
     for (UIWindow *w in [UIApplication sharedApplication].windows)
         [o appendFormat:@"%@ level=%.0f key=%d hidden=%d frame=%@\n", NSStringFromClass([w class]), w.windowLevel, w.isKeyWindow, w.hidden, NSStringFromCGRect(w.frame)];
 
+    UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
     [o appendString:@"\n## view controller tree (root)\n"];
-    DVC([UIApplication sharedApplication].keyWindow.rootViewController, 0, o);
+    DVC(root, 0, o);
 
     [o appendString:@"\n## classes (NowPlaying|Setting|Preference|Carousel|Lyric|Artwork|Cover|Player)\n"];
     unsigned n = 0;
     Class *cl = objc_copyClassList(&n);
-    NSMutableArray *names = [NSMutableArray array], *settingsVCs = [NSMutableArray array];
+    NSMutableArray *names = [NSMutableArray array];
     NSArray *keys = @[ @"NowPlaying", @"Setting", @"Preference", @"Carousel", @"Lyric", @"Artwork", @"Cover", @"Player" ];
     for (unsigned i = 0; i < n; i++) {
         NSString *nm = [NSString stringWithUTF8String:class_getName(cl[i])];
-        if (![nm hasPrefix:@"SPT"] && ![nm hasPrefix:@"Spotify"] && ![nm hasPrefix:@"SP"]) continue;
-        for (NSString *k in keys) if ([nm rangeOfString:k].location != NSNotFound) {
-            [names addObject:nm];
-            if ([nm rangeOfString:@"Setting"].location != NSNotFound && [nm hasSuffix:@"ViewController"]) [settingsVCs addObject:nm];
-            break;
-        }
+        if (!nm) continue;
+        BOOL spt = [nm hasPrefix:@"SP"];
+        BOOL sv = [nm rangeOfString:@"SettingsViewController"].location != NSNotFound;
+        if (!spt && !sv) continue;
+        for (NSString *k in keys) if ([nm rangeOfString:k].location != NSNotFound) { [names addObject:nm]; break; }
     }
     free(cl);
     [names sortUsingSelector:@selector(compare:)];
     for (NSUInteger i = 0; i < names.count && i < 600; i++) [o appendFormat:@"%@\n", names[i]];
 
-    for (NSString *k in @[ @"SPTNowPlayingContainerViewController", @"SPTNowPlayingCarouselAreaViewController",
+    for (NSString *k in @[ @"RootSettingsViewController", @"SettingsViewController",
+                           @"SPTNowPlayingContainerViewController", @"SPTNowPlayingCarouselAreaViewController",
                            @"SPTNowPlayingNavigationBarViewController", @"SPTNowPlayingNavigationButtonsViewController",
                            @"SPTNowPlayingMusicInfoAreaViewController", @"SPTNowPlayingMusicHeadUnitViewController" ])
         DC(k, o);
-    for (NSUInteger i = 0; i < settingsVCs.count && i < 3; i++) DC(settingsVCs[i], o);
+
+    UIViewController *rs = FindVC(root, @"RootSettingsViewController");
+    if (rs && rs.isViewLoaded) { [o appendString:@"\n## RootSettingsViewController view hierarchy\n"]; DV(rs.view, 0, o); }
 
     if (c) {
         [o appendString:@"\n## container chain\n"];

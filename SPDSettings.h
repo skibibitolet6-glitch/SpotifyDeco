@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
 
-@interface SPDSettingsView : UIView <UITableViewDataSource, UITableViewDelegate>
+// Trang cai dat native, duoc push vao navigation cua Spotify (RootSettingsViewController).
+@interface SPDSettingsViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @end
