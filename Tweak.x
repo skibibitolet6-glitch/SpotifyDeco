@@ -3,6 +3,8 @@
 #import "SPDBranding.h"
 #import "SPDMedia.h"
 #import "SPDOverlay.h"
+#import "SPDTools.h"
+#import "SPDMini.h"
 
 %hook MPNowPlayingInfoCenter
 - (void)setNowPlayingInfo:(NSDictionary *)info {
@@ -32,5 +34,7 @@
         }
         %init;
         [SPDOverlay bootstrap];
+        [SPDTools bootstrap];
+        [SPDMini bootstrap];
     }
 }

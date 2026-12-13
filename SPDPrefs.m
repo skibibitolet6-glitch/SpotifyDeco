@@ -9,7 +9,8 @@ NSString *const SPDPrefsChangedNotification = @"SPDPrefsChanged";
     dispatch_once(&o, ^{
         u = [NSUserDefaults standardUserDefaults];
         [u registerDefaults:@{ SPD_K_MODE: @0, SPD_K_AUTO: @YES, SPD_K_AMBIENT: @YES, SPD_K_MOTION: @YES,
-                               SPD_K_HANDLE: @NO, SPD_K_FONT: @30, SPD_K_OFFSET: @0, SPD_K_DUMP: @NO }];
+                               SPD_K_HANDLE: @NO, SPD_K_FONT: @30, SPD_K_OFFSET: @0, SPD_K_DUMP: @NO,
+                               SPD_K_SCHEME: @0, SPD_K_MINI: @NO, SPD_K_NETEASE: @YES, SPD_K_TRASH: @YES, SPD_K_KEYS: @YES }];
     });
     return u;
 }

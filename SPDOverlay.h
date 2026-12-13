@@ -6,4 +6,6 @@
 + (void)controller:(UIViewController *)vc event:(int)event;
 + (UIWindow *)hostWindow;
 + (UIViewController *)currentPlayer;
++ (BOOL)panelVisible;
++ (void)closeAndLeave;
 @end

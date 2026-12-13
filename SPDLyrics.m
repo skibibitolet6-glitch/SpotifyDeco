@@ -1,8 +1,10 @@
 #import "SPDLyrics.h"
+#import "SPDBranding.h"
+#import "SPDPrefs.h"
 #import <CommonCrypto/CommonDigest.h>
 
 // iOS 9 khong co root cert ISRG/Let's Encrypt moi -> neu TLS loi, thu lai 1 lan
-// voi trust-bypass CHI cho host lrclib.net. Dat 0 de tat.
+// voi trust-bypass CHI cho cac host lyrics (lrclib.net, music.163.com). Dat 0 de tat.
 #define SPD_TLS_FALLBACK 1
 #define SPD_API @"https://lrclib.net/api"
 
@@ -34,13 +36,13 @@ static NSString *SPDMD5(NSString *s) {
     if ((self = [super init])) {
         NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration]; // khong cache RAM/disk
         c.timeoutIntervalForRequest = 10;
-        c.HTTPAdditionalHeaders = @{ @"User-Agent": @"SpotifyDeco/0.1 (https://github.com/skibibitolet6-glitch/SpotifyDeco)" };
+        c.HTTPAdditionalHeaders = @{ @"User-Agent": [NSString stringWithFormat:@"%@/0.3 (https://github.com/skibibitolet6-glitch/SpotifyDeco)", SPD_NAME] };
         _strict = [NSURLSession sessionWithConfiguration:c];
 #if SPD_TLS_FALLBACK
         _relaxed = [NSURLSession sessionWithConfiguration:c delegate:self delegateQueue:nil];
 #endif
         NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-        _dir = [caches stringByAppendingPathComponent:@"SpotifyDeco"];
+        _dir = [caches stringByAppendingPathComponent:SPD_NAME];
         [[NSFileManager defaultManager] createDirectoryAtPath:_dir withIntermediateDirectories:YES attributes:nil error:nil];
     }
     return self;
@@ -49,8 +51,8 @@ static NSString *SPDMD5(NSString *s) {
 - (void)URLSession:(NSURLSession *)s didReceiveChallenge:(NSURLAuthenticationChallenge *)c
  	completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))h {
     NSURLProtectionSpace *p = c.protectionSpace;
-    if ([p.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust] &&
-        [p.host isEqualToString:@"lrclib.net"] && p.serverTrust) {
+    BOOL ok = [p.host isEqualToString:@"lrclib.net"] || [p.host isEqualToString:@"music.163.com"];
+    if ([p.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust] && ok && p.serverTrust) {
         h(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:p.serverTrust]);
     } else {
         h(NSURLSessionAuthChallengePerformDefaultHandling, nil);
@@ -61,7 +63,9 @@ static NSString *SPDMD5(NSString *s) {
 
 - (void)getJSON:(NSURL *)url relaxed:(BOOL)relaxed done:(void (^)(id json))done {
     NSURLSession *s = (relaxed && _relaxed) ? _relaxed : _strict;
-    [[s dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    if ([url.host hasSuffix:@"music.163.com"]) [req setValue:@"https://music.163.com" forHTTPHeaderField:@"Referer"];
+    [[s dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
 #if SPD_TLS_FALLBACK
         if (e && !relaxed && [e.domain isEqualToString:NSURLErrorDomain] && e.code <= -1200 && e.code >= -1206) {
             [self getJSON:url relaxed:YES done:done];
@@ -90,6 +94,38 @@ static NSString *SPDMD5(NSString *s) {
         return plain;
     }
     return nil;
+}
+
+// Nguon du phong: Netease (API web cong khai), lay LRC co moc thoi gian
+- (void)neteaseTitle:(NSString *)title artist:(NSString *)artist duration:(NSTimeInterval)d done:(void (^)(NSString *lrc))done {
+    NSURLComponents *c = [NSURLComponents componentsWithString:@"https://music.163.com/api/search/get/web"];
+    c.queryItems = @[ [NSURLQueryItem queryItemWithName:@"s" value:[NSString stringWithFormat:@"%@ %@", title, artist]],
+                      [NSURLQueryItem queryItemWithName:@"type" value:@"1"],
+                      [NSURLQueryItem queryItemWithName:@"limit" value:@"5"],
+                      [NSURLQueryItem queryItemWithName:@"offset" value:@"0"] ];
+    [self getJSON:c.URL relaxed:NO done:^(id j) {
+        NSDictionary *res = [j isKindOfClass:[NSDictionary class]] ? j[@"result"] : nil;
+        NSArray *songs = [res isKindOfClass:[NSDictionary class]] ? res[@"songs"] : nil;
+        if (![songs isKindOfClass:[NSArray class]] || !songs.count) { done(nil); return; }
+        NSDictionary *pick = nil;
+        for (id s in songs) {
+            if (![s isKindOfClass:[NSDictionary class]]) continue;
+            double ms = [s[@"duration"] doubleValue];
+            if (d > 0 && fabs(ms / 1000.0 - d) <= 4) { pick = s; break; }
+            if (!pick) pick = s;
+        }
+        id sid = pick[@"id"];
+        if (!sid) { done(nil); return; }
+        NSURLComponents *l = [NSURLComponents componentsWithString:@"https://music.163.com/api/song/lyric"];
+        l.queryItems = @[ [NSURLQueryItem queryItemWithName:@"id" value:[NSString stringWithFormat:@"%@", sid]],
+                          [NSURLQueryItem queryItemWithName:@"lv" value:@"1"],
+                          [NSURLQueryItem queryItemWithName:@"kv" value:@"1"],
+                          [NSURLQueryItem queryItemWithName:@"tv" value:@"-1"] ];
+        [self getJSON:l.URL relaxed:NO done:^(id j2) {
+            NSDictionary *lrc = [j2 isKindOfClass:[NSDictionary class]] ? j2[@"lrc"] : nil;
+            done([lrc isKindOfClass:[NSDictionary class]] ? [self str:lrc[@"lyric"]] : nil);
+        }];
+    }];
 }
 
 - (void)fetchTitle:(NSString *)title artist:(NSString *)artist album:(NSString *)album
@@ -122,8 +158,12 @@ static NSString *SPDMD5(NSString *s) {
                           [NSURLQueryItem queryItemWithName:@"artist_name" value:artist] ];
         [self getJSON:s.URL relaxed:NO done:^(id j2) {
             NSDictionary *r2 = [self best:j2];
-            if (r2) [self finish:r2 path:path completion:completion];
-            else [self deliver:nil synced:NO completion:completion];
+            if (r2) { [self finish:r2 path:path completion:completion]; return; }
+            if (![SPDPrefs boolForKey:SPD_K_NETEASE]) { [self deliver:nil synced:NO completion:completion]; return; }
+            [self neteaseTitle:title artist:artist duration:duration done:^(NSString *lrc) {
+                if (lrc.length) [self finish:@{ @"syncedLyrics": lrc } path:path completion:completion];
+                else [self deliver:nil synced:NO completion:completion];
+            }];
         }];
     }];
 }
