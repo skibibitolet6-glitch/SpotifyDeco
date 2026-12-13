@@ -10,20 +10,13 @@
 }
 %end
 
-// Theo doi cac VC cua man hinh Now Playing (SPTNowPlaying*) de tu mo overlay + lay anh bia co san.
+// Su kien vong doi VC: 0 load, 1 willAppear, 2 didAppear, 3 willDisappear, 4 didDisappear
 %hook UIViewController
-- (void)viewDidLoad {
-    %orig;
-    [SPDOverlay noteController:self appeared:YES];
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    [SPDOverlay noteController:self appeared:YES];
-}
-- (void)viewDidDisappear:(BOOL)animated {
-    %orig;
-    [SPDOverlay noteController:self appeared:NO];
-}
+- (void)viewDidLoad { %orig; [SPDOverlay controller:self event:0]; }
+- (void)viewWillAppear:(BOOL)a { %orig; [SPDOverlay controller:self event:1]; }
+- (void)viewDidAppear:(BOOL)a { %orig; [SPDOverlay controller:self event:2]; }
+- (void)viewWillDisappear:(BOOL)a { %orig; [SPDOverlay controller:self event:3]; }
+- (void)viewDidDisappear:(BOOL)a { %orig; [SPDOverlay controller:self event:4]; }
 %end
 
 %ctor {
