@@ -6,6 +6,7 @@
 #import "SPDTheme.h"
 #import "SPDTools.h"
 #import "SPDMedia.h"
+#import "SPDBackground.h"
 
 #define SPD_GREEN [UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]
 #define SPD_BG    [UIColor colorWithWhite:.07 alpha:1]
@@ -95,7 +96,7 @@ static NSString *SPDTimeStr(NSTimeInterval t) {
 
 #pragma mark - Settings
 
-enum { SecLyr, SecUI, SecTheme, SecTools, SecDiag, SecCount };
+enum { SecLyr, SecUI, SecTheme, SecBG, SecTools, SecDiag, SecCount };
 
 static NSString *KeyForTag(NSInteger tag) {
     switch (tag) {
@@ -103,15 +104,15 @@ static NSString *KeyForTag(NSInteger tag) {
         case SecUI * 100 + 1: return SPD_K_AMBIENT;
         case SecUI * 100 + 2: return SPD_K_MOTION;
         case SecUI * 100 + 3: return SPD_K_HANDLE;
-        case SecUI * 100 + 4: return SPD_K_MINI;
         case SecLyr * 100 + 3: return SPD_K_NETEASE;
+        case SecBG * 100 + 0: return SPD_K_BG;
         case SecTools * 100 + 0: return SPD_K_TRASH;
-        case SecTools * 100 + 3: return SPD_K_KEYS;
+        case SecTools * 100 + 3: return SPD_K_LOOP;
     }
     return nil;
 }
 
-@interface SPDSettingsViewController () <UITableViewDataSource, UITableViewDelegate>
+@interface SPDSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
 
 @implementation SPDSettingsViewController {
@@ -124,19 +125,21 @@ static NSString *KeyForTag(NSInteger tag) {
         case SecLyr: return 4;
         case SecUI: return 5;
         case SecTheme: return [SPDTheme names].count;
-        case SecTools: return 5;
+        case SecBG: return 4;
+        case SecTools: return 4;
         default: return 1;
     }
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"BẢNG MÀU", @"CÔNG CỤ (KIỂU SPICETIFY)", @"CHẨN ĐOÁN" ][s];
+    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"BẢNG MÀU", @"NỀN TÙY CHỆNH (ẢNH / VIDEO)", @"CÔNG CỤ", @"CHẨN ĐOÁN" ][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     switch (s) {
         case SecLyr: return @"Từng câu: chỉ hiện câu hiện tại. Tích lũy: câu đã hát hiện dần và giữ sáng. Danh sách: toàn bộ lời. Từng chữ: như tích lũy nhưng chữ hiện dần theo nhịp hát. Nguồn lời: LRCLIB, dự phòng Netease.";
-        case SecUI: return @"Màu nền theo ảnh bìa chỉ áp dụng khi Bảng màu = Tự động. Nền chuyển động dùng thêm GPU, tắt nếu máy bị giật. Mini lyrics: dòng lời nhỏ nổi trên mọi màn hình Spotify (kéo để di chuyển).";
+        case SecUI: return @"Mini lyrics nổi hiển thị ở lớp hệ thống (SpringBoard) nên xem được cả khi thoát Spotify; kéo để di chuyển. \"Ngoài Spotify\" = tự ẩn khi Spotify đang mở. Màu nền theo ảnh bìa chỉ áp dụng khi Bảng màu = Tự động. Nền chuyển động dùng thêm GPU.";
         case SecTheme: return [NSString stringWithFormat:@"Tùy chỉnh: tạo Documents/%@-theme.ini (Filza → dữ liệu app Spotify) với các dòng top=, bottom=, blob1=, blob2=, blob3=, accent= (mã hex, ví dụ top=1a1a2e).", SPD_NAME];
-        case SecTools: return @"Phím tắt (bàn phím ngoài, khi mở trình phát): Space phát/dừng · ←/→ lùi/tiến 5 giây · ⌘←/⌘→ bài trước/sau · L đổi chế độ lời · B bookmark · T thùng rác · [ ] điểm A/B của loop · Esc thoát. Nút Rác: giữ lâu = chặn cả nghệ sĩ.";
+        case SecBG: return [NSString stringWithFormat:@"Áp dụng cho giao diện Now Playing. Video tự lặp và bị loại bỏ hoàn toàn âm thanh; nên dùng video ≤720p cho máy yếu. Hoặc chép file vào Documents/%@-bg.jpg | png | mp4 | mov bằng Filza.", SPD_NAME];
+        case SecTools: return @"Thùng rác: nút Rác trong trình phát để bỏ qua bài; giữ lâu để chặn cả nghệ sĩ. Loop A–B: hiện hai nút A, B trên trình phát để lặp một đoạn (tắt mặc định để đỡ chiếm chỗ).";
         default: return [NSString stringWithFormat:@"Ghi ra Documents/%@-dump.txt (Filza → dữ liệu app Spotify) để gửi cho dev. %@ là dự án độc lập, không liên kết với Spotify AB.", SPD_NAME, SPD_NAME];
     }
 }
@@ -158,20 +161,25 @@ static NSString *KeyForTag(NSInteger tag) {
     return st;
 }
 
+- (UISegmentedControl *)seg:(NSArray *)items sel:(NSInteger)i width:(CGFloat)w action:(SEL)a {
+    UISegmentedControl *sg = [[UISegmentedControl alloc] initWithItems:items];
+    sg.frame = CGRectMake(0, 0, w, 30);
+    sg.selectedSegmentIndex = i;
+    sg.tintColor = SPD_GREEN;
+    [sg addTarget:self action:a forControlEvents:UIControlEventValueChanged];
+    return sg;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     NSInteger tag = ip.section * 100 + ip.row;
+    CGFloat tw = t.bounds.size.width;
     switch (ip.section) {
         case SecLyr:
             if (ip.row == 0) {
                 c.textLabel.text = @"Chế độ";
-                UISegmentedControl *sg = [[UISegmentedControl alloc] initWithItems:@[ @"Từng câu", @"Tích lũy", @"Danh sách", @"Từng chữ" ]];
-                sg.frame = CGRectMake(0, 0, MIN(360, t.bounds.size.width - 140), 30);
-                sg.selectedSegmentIndex = [SPDPrefs mode];
-                sg.tintColor = SPD_GREEN;
-                [sg addTarget:self action:@selector(segMode:) forControlEvents:UIControlEventValueChanged];
-                c.accessoryView = sg;
+                c.accessoryView = [self seg:@[ @"Từng câu", @"Tích lũy", @"Danh sách", @"Từng chữ" ] sel:[SPDPrefs mode] width:MIN(360, tw - 140) action:@selector(segMode:)];
             } else if (ip.row == 1) {
                 c.textLabel.text = @"Cỡ chữ";
                 c.detailTextLabel.text = [NSString stringWithFormat:@"%d pt", (int)[SPDPrefs fontSize]];
@@ -185,17 +193,39 @@ static NSString *KeyForTag(NSInteger tag) {
                 c.accessoryView = [self sw:SPD_K_NETEASE tag:tag];
             }
             break;
-        case SecUI: {
-            NSArray *titles = @[ @"Tự mở khi vào Now Playing", @"Màu nền theo ảnh bìa", @"Nền chuyển động nhẹ", @"Hiện nút ♪ nổi", @"Mini lyrics trên mọi màn hình" ];
-            c.textLabel.text = titles[ip.row];
-            c.accessoryView = [self sw:KeyForTag(tag) tag:tag];
+        case SecUI:
+            if (ip.row == 4) {
+                c.textLabel.text = @"Mini lyrics nổi";
+                c.accessoryView = [self seg:@[ @"Tắt", @"Mọi nơi", @"Ngoài Spotify" ] sel:[SPDPrefs intForKey:SPD_K_MINI] width:MIN(300, tw - 200) action:@selector(segMini:)];
+            } else {
+                NSArray *titles = @[ @"Tự mở khi vào Now Playing", @"Màu nền theo ảnh bìa", @"Nền chuyển động nhẹ", @"Hiện nút ♪ nổi" ];
+                c.textLabel.text = titles[ip.row];
+                c.accessoryView = [self sw:KeyForTag(tag) tag:tag];
+            }
             break;
-        }
         case SecTheme:
             c.textLabel.text = [SPDTheme names][ip.row];
             c.selectionStyle = UITableViewCellSelectionStyleGray;
             c.accessoryType = (ip.row == [SPDPrefs intForKey:SPD_K_SCHEME]) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
             c.tintColor = SPD_GREEN;
+            break;
+        case SecBG:
+            if (ip.row == 0) {
+                c.textLabel.text = @"Dùng nền tùy chỉnh";
+                c.accessoryView = [self sw:SPD_K_BG tag:tag];
+            } else if (ip.row == 1) {
+                c.selectionStyle = UITableViewCellSelectionStyleGray;
+                c.textLabel.text = @"Chọn ảnh / video nền…";
+                c.detailTextLabel.text = [SPDBackground kind] ?: @"Chưa có";
+                c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            } else if (ip.row == 2) {
+                c.selectionStyle = UITableViewCellSelectionStyleGray;
+                c.textLabel.text = @"Xoá nền";
+            } else {
+                c.textLabel.text = @"Độ tối nền";
+                c.detailTextLabel.text = [NSString stringWithFormat:@"%d%%", (int)[SPDPrefs intForKey:SPD_K_BGDIM]];
+                c.accessoryView = [self stepper:0 max:80 step:10 value:[SPDPrefs intForKey:SPD_K_BGDIM] sel:@selector(stepDim:)];
+            }
             break;
         case SecTools:
             if (ip.row == 0) {
@@ -210,12 +240,9 @@ static NSString *KeyForTag(NSInteger tag) {
                 c.textLabel.text = @"Bookmark";
                 c.detailTextLabel.text = [NSString stringWithFormat:@"%d", (int)[SPDTools bookmarks].count];
                 c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            } else if (ip.row == 3) {
-                c.textLabel.text = @"Phím tắt (bàn phím ngoài)";
-                c.accessoryView = [self sw:SPD_K_KEYS tag:tag];
             } else {
-                c.textLabel.text = @"Loop A–B";
-                c.detailTextLabel.text = @"nút A, B trong trình phát";
+                c.textLabel.text = @"Loop A–B (nâng cao)";
+                c.accessoryView = [self sw:SPD_K_LOOP tag:tag];
             }
             break;
         default:
@@ -230,6 +257,13 @@ static NSString *KeyForTag(NSInteger tag) {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section == SecTheme) {
         [SPDPrefs setInt:ip.row forKey:SPD_K_SCHEME];
+        [t reloadData];
+    } else if (ip.section == SecBG && ip.row == 1) {
+        [self pickBackground];
+    } else if (ip.section == SecBG && ip.row == 2) {
+        [SPDBackground clearFiles];
+        [SPDPrefs setBool:NO forKey:SPD_K_BG];
+        [SPDPrefs setInt:[SPDPrefs intForKey:SPD_K_BGVER] + 1 forKey:SPD_K_BGVER];
         [t reloadData];
     } else if (ip.section == SecTools && ip.row == 1) {
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Xoá thùng rác?" message:@"Các bài/nghệ sĩ đã ném sẽ phát lại bình thường." preferredStyle:UIAlertControllerStyleAlert];
@@ -247,7 +281,45 @@ static NSString *KeyForTag(NSInteger tag) {
     }
 }
 
+#pragma mark Background picker
+
+- (void)pickBackground {
+    BOOL allowed = [UIDevice currentDevice].systemVersion.floatValue < 10.0 ||
+                   [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSPhotoLibraryUsageDescription"] length] > 0;
+    if (!allowed || ![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Không mở được thư viện"
+            message:[NSString stringWithFormat:@"Hãy chép ảnh/video vào Documents/%@-bg.jpg (hoặc .png, .mp4, .mov) bằng Filza rồi bật \"Dùng nền tùy chỉnh\".", SPD_NAME]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    UIImagePickerController *p = [UIImagePickerController new];
+    p.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    p.mediaTypes = @[ @"public.image", @"public.movie" ];
+    p.delegate = self;
+    p.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)p didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    NSURL *mv = info[UIImagePickerControllerMediaURL];
+    UIImage *im = info[UIImagePickerControllerOriginalImage];
+    BOOL ok = NO;
+    if (mv) ok = [SPDBackground importMovieAtURL:mv];
+    else if (im) ok = [SPDBackground importImage:im];
+    if (ok) [SPDPrefs setBool:YES forKey:SPD_K_BG];
+    [p dismissViewControllerAnimated:YES completion:^{ [self.table reloadData]; }];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)p {
+    [p dismissViewControllerAnimated:YES completion:nil];
+}
+
+#pragma mark Actions
+
 - (void)segMode:(UISegmentedControl *)s { [SPDPrefs setInt:s.selectedSegmentIndex forKey:SPD_K_MODE]; }
+- (void)segMini:(UISegmentedControl *)s { [SPDPrefs setInt:s.selectedSegmentIndex forKey:SPD_K_MINI]; }
 - (void)stepFont:(UIStepper *)s {
     [SPDPrefs setInt:(NSInteger)s.value forKey:SPD_K_FONT];
     [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:SecLyr]].detailTextLabel.text = [NSString stringWithFormat:@"%d pt", (int)s.value];
@@ -255,6 +327,10 @@ static NSString *KeyForTag(NSInteger tag) {
 - (void)stepOffset:(UIStepper *)s {
     [SPDPrefs setInt:(NSInteger)s.value forKey:SPD_K_OFFSET];
     [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:SecLyr]].detailTextLabel.text = [NSString stringWithFormat:@"%+d ms", (int)s.value];
+}
+- (void)stepDim:(UIStepper *)s {
+    [SPDPrefs setInt:(NSInteger)s.value forKey:SPD_K_BGDIM];
+    [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:SecBG]].detailTextLabel.text = [NSString stringWithFormat:@"%d%%", (int)s.value];
 }
 - (void)swChanged:(UISwitch *)s {
     NSString *k = KeyForTag(s.tag);

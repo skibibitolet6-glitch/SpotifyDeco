@@ -4,6 +4,7 @@
 #import "SPDPrefs.h"
 #import "SPDTools.h"
 #import "SPDTheme.h"
+#import "SPDBackground.h"
 #import "SPDOverlay.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -193,6 +194,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 @implementation SPDPanel {
     CAGradientLayer *_bg;
     NSArray *_blobs;
+    SPDBackground *_bgMedia;
     UIImageView *_art;
     UILabel *_title, *_artist, *_cur, *_tot, *_status, *_big, *_nextL, *_toast;
     UIView *_bigBox, *_mkA, *_mkB;
@@ -269,6 +271,10 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         [bl addObject:b];
     }
     _blobs = bl;
+    // Nen tuy chinh (anh/video) nam tren cac lop mau, duoi toan bo noi dung
+    _bgMedia = [[SPDBackground alloc] initWithHost:self.layer above:prev];
+    [_bgMedia reload];
+    for (CALayer *b in _blobs) b.hidden = _bgMedia.enabled;
 
     _heights = [NSMutableDictionary new];
     _idx = -1; _lastSec = -1; _dirty = YES;
@@ -315,7 +321,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _mode = [self btn:nil title:@"" sel:@selector(onMode)];
     _mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
 
-    // Cong cu kieu Spicetify: Trash Bin / Bookmark / Loopy Loop (A-B)
+    // Cong cu: Rac (giữ lâu = chặn nghệ sĩ) + Luu luon hien; Loop A-B chi hien khi bat trong Cai dat
     _tTrash = [self toolBtn:@"Rác" sel:@selector(onTrash)];
     [_tTrash addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onTrashArtist:)]];
     _tMark = [self toolBtn:@"Lưu" sel:@selector(onMark)];
@@ -387,6 +393,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bg.frame = self.bounds;
+    [_bgMedia setFrame:self.bounds];
     CGFloat S = MAX(W, H) * 1.15;
     CGPoint ps[3] = { CGPointMake(W * .12, H * .12), CGPointMake(W * .92, H * .38), CGPointMake(W * .5, H * 1.0) };
     for (int i = 0; i < 3; i++) {
@@ -415,9 +422,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         y = top;
     }
     _close.frame = CGRectMake(compact ? 4 : 10, compact ? 6 : 14, 44, 44);
-    NSArray *tb = @[ _tTrash, _tMark, _tA, _tB ];
-    CGFloat tbw = 54, tg = 6, tx = W - m - (tbw * 4 + tg * 3);
-    for (NSUInteger i = 0; i < 4; i++) ((UIButton *)tb[i]).frame = CGRectMake(tx + (tbw + tg) * i, compact ? 12 : 18, tbw, 32);
+
+    BOOL loop = [SPDPrefs boolForKey:SPD_K_LOOP];
+    _tA.hidden = _tB.hidden = !loop;
+    NSMutableArray *tb = [NSMutableArray arrayWithObjects:_tTrash, _tMark, nil];
+    if (loop) { [tb addObject:_tA]; [tb addObject:_tB]; }
+    CGFloat tbw = 54, tg = 6, tn = (CGFloat)tb.count, tx = W - m - (tbw * tn + tg * (tn - 1));
+    for (NSUInteger i = 0; i < tb.count; i++) ((UIButton *)tb[i]).frame = CGRectMake(tx + (tbw + tg) * i, compact ? 12 : 18, tbw, 32);
 
     _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side);
     _art.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_art.bounds cornerRadius:12].CGPath;
@@ -457,8 +468,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 
 #pragma mark State
 
-- (BOOL)canBecomeFirstResponder { return YES; }
-
 - (void)setActive:(BOOL)a {
     _active = a;
     if (a) {
@@ -466,17 +475,15 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         if (_dirty) [self reload];
         [self applyMode];
         [self onState];
-        [self becomeFirstResponder];
-    } else {
-        [self resignFirstResponder];
     }
+    [_bgMedia setActive:a];
     [self updateMotion];
     [self syncTimer];
 }
 
-// Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien)
+// Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien va khong dung nen tuy chinh)
 - (void)updateMotion {
-    BOOL on = _active && [SPDPrefs boolForKey:SPD_K_MOTION];
+    BOOL on = _active && !_bgMedia.enabled && [SPDPrefs boolForKey:SPD_K_MOTION];
     CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
     NSArray *dur = @[ @17, @23, @29 ];
     for (int i = 0; i < 3; i++) {
@@ -565,10 +572,15 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
     _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
     [_heights removeAllObjects];
+    [_bgMedia reload];
+    [_bgMedia setActive:_active];
+    for (CALayer *b in _blobs) b.hidden = _bgMedia.enabled;
+    if (![SPDPrefs boolForKey:SPD_K_LOOP] && ([SPDTools loopA] >= 0 || [SPDTools loopB] >= 0)) [SPDTools clearLoop];
     [self applyAmbient:[SPDMedia shared].artwork force:YES];
     [self updateMotion];
     [self applyMode];
     [self syncTimer];
+    [self setNeedsLayout];
 }
 
 - (void)syncTimer {
@@ -602,6 +614,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 }
 
 - (void)updateMarkers {
+    if (![SPDPrefs boolForKey:SPD_K_LOOP]) { _mkA.hidden = _mkB.hidden = YES; return; }
     NSTimeInterval a = [SPDTools loopA], b = [SPDTools loopB], d = [SPDMedia shared].duration;
     CGRect tr = [_slider trackRectForBounds:_slider.bounds];
     CGFloat x0 = _slider.frame.origin.x + tr.origin.x, w = tr.size.width, cy = CGRectGetMidY(_slider.frame);
@@ -624,28 +637,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 - (void)onA { [SPDTools toggleLoopA]; }
 - (void)onB { [SPDTools toggleLoopB]; }
 
-#pragma mark Ban phim ngoai (kieu Keyboard Shortcut cua Spicetify)
-
-- (NSArray *)keyCommands {
-    if (!_active || ![SPDPrefs boolForKey:SPD_K_KEYS]) return nil;
-    return @[
-        [UIKeyCommand keyCommandWithInput:@" " modifierFlags:0 action:@selector(kPlay) discoverabilityTitle:@"Phát / Tạm dừng"],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputLeftArrow modifierFlags:0 action:@selector(kLeft) discoverabilityTitle:@"Lùi 5 giây"],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputRightArrow modifierFlags:0 action:@selector(kRight) discoverabilityTitle:@"Tiến 5 giây"],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputLeftArrow modifierFlags:UIKeyModifierCommand action:@selector(onPrev) discoverabilityTitle:@"Bài trước"],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputRightArrow modifierFlags:UIKeyModifierCommand action:@selector(onNext) discoverabilityTitle:@"Bài sau"],
-        [UIKeyCommand keyCommandWithInput:@"l" modifierFlags:0 action:@selector(onMode) discoverabilityTitle:@"Đổi chế độ lời"],
-        [UIKeyCommand keyCommandWithInput:@"b" modifierFlags:0 action:@selector(onMark) discoverabilityTitle:@"Bookmark"],
-        [UIKeyCommand keyCommandWithInput:@"t" modifierFlags:0 action:@selector(onTrash) discoverabilityTitle:@"Ném vào thùng rác"],
-        [UIKeyCommand keyCommandWithInput:@"[" modifierFlags:0 action:@selector(onA) discoverabilityTitle:@"Loop: điểm A"],
-        [UIKeyCommand keyCommandWithInput:@"]" modifierFlags:0 action:@selector(onB) discoverabilityTitle:@"Loop: điểm B"],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(onClose) discoverabilityTitle:@"Thoát"],
-    ];
-}
-- (void)kPlay { [self onPlay]; }
-- (void)kLeft { SPDMedia *m = [SPDMedia shared]; [m seekTo:[m elapsed] - 5]; }
-- (void)kRight { SPDMedia *m = [SPDMedia shared]; [m seekTo:[m elapsed] + 5]; }
-
 #pragma mark Lyrics modes
 
 - (SPDLyricMode)effMode { return _synced ? [SPDPrefs mode] : SPDLyricModeList; }
@@ -653,7 +644,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 - (NSInteger)rowCount {
     if (!_lines.count) return 0;
     SPDLyricMode m = [self effMode];
-    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return MAX(0, _idx + 1);
+    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return MIN((NSInteger)_lines.count, MAX(0, _idx + 1));
     return _lines.count;
 }
 
@@ -730,6 +721,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 }
 
 - (void)styleCell:(SPDLyricCell *)c row:(NSInteger)r {
+    if (!c || r < 0 || r >= (NSInteger)_lines.count) return;
     c.lbl.font = SPDRowFont();
     if (_synced && [self effMode] == SPDLyricModeWord && r == _idx) {
         c.lbl.attributedText = [self wordAttr:r t:_curT];
@@ -808,7 +800,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
                                   atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
             }
         }
-        if (mode == SPDLyricModeWord && _idx >= 0 && !_table.hidden) {
+        if (mode == SPDLyricModeWord && _idx >= 0 && !_table.hidden && _idx < [self rowCount]) {
             SPDLyricCell *c = (SPDLyricCell *)[_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:_idx inSection:0]];
             if (c) c.lbl.attributedText = [self wordAttr:_idx t:tt];
         }
@@ -831,6 +823,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return [self rowCount]; }
 
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.row >= (NSInteger)_lines.count) return 44;
     NSNumber *n = _heights[@(ip.row)];
     if (!n) {
         NSString *txt = ((SPDLine *)_lines[ip.row]).text;
@@ -851,7 +844,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 }
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    if (_synced) [[SPDMedia shared] seekTo:((SPDLine *)_lines[ip.row]).time];
+    if (_synced && ip.row < (NSInteger)_lines.count) [[SPDMedia shared] seekTo:((SPDLine *)_lines[ip.row]).time];
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)s { _userUntil = [NSDate dateWithTimeIntervalSinceNow:1e6]; }
