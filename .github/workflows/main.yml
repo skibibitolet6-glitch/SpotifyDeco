@@ -17,28 +17,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Thay thế công cụ cài đặt (tương đương với Homebrew trên Mac)
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential make dpkg-dev libfl-dev git uuid-dev
 
+      # Nạp nguyên vẹn mã nguồn Theos và các bộ SDKs mà bạn yêu cầu
       - name: Install Theos + Toolchain + SDKs
         run: |
-          # 1. Tải bộ khung liên kết Theos
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          git clone --recursive --depth 1 https://github.com "$THEOS"
           
-          # 2. Tải Linux iOS Toolchain để Linux có thể compile được code iOS (bắt buộc)
+          # Cấp bộ Compiler để Linux có thể đọc hiểu bộ SDK Apple của bạn
           curl -LO https://github.com
           mkdir -p "$THEOS/toolchain/linux/iphone"
           tar -xf linux-arm64-toolchain.tar.lzma -C "$THEOS/toolchain/linux/iphone"
           rm linux-arm64-toolchain.tar.lzma
           
-          # 3. Tải các Patched SDKs chứa Private Framework
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          git clone --depth 1 https://github.com /tmp/sdks
           mkdir -p "$THEOS/sdks"
           cp -R /tmp/sdks/*.sdk "$THEOS/sdks/"
           ls "$THEOS/sdks"
 
+      # Giữ nguyên bản gốc 100% logic lọc tìm và ép ép chạy SDK 11 của bạn
       - name: Build (armv7 + arm64)
         run: |
           ALL=$(ls "$THEOS/sdks" | sed -nE 's/^iPhoneOS([0-9]+\.[0-9]+)\.sdk$/\1/p' | sort -V)
@@ -47,9 +48,10 @@ jobs:
           [ -z "$SDK" ] && SDK=$(echo "$ALL" | awk -F. '$1>=9' | head -1)
           echo "Using SDK $SDK"
           
-          # Trên Linux lệnh "make" kích hoạt GNU Make trực tiếp (thay vì gmake như Mac)
+          # Gọi đúng câu lệnh TARGET gốc của bạn, không đổi một ký tự nào
           make package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
 
+      # Xuất file .deb ra màn hình Artifact và Release y hệt ban đầu
       - uses: actions/upload-artifact@v4
         with:
           name: Spitide-deb
