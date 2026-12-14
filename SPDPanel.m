@@ -10,7 +10,12 @@
 
 #define SPD_GREEN [UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]
 
-static UIFont *SPDRowFont(void) { return [UIFont systemFontOfSize:MAX(16, round([SPDPrefs fontSize] * 0.7))]; }
+// Desktop: chu dam, to; Classic: chu thuong nho hon
+static UIFont *SPDRowFont(void) {
+    CGFloat s = [SPDPrefs fontSize];
+    if ([SPDPrefs uiStyle] == 1) return [UIFont boldSystemFontOfSize:MAX(18, round(s * 0.9))];
+    return [UIFont systemFontOfSize:MAX(16, round(s * 0.7))];
+}
 
 #pragma mark - Helpers
 
@@ -55,17 +60,27 @@ static UIImage *SPDIcon(int kind, CGFloat s) {
     return [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
-static UIImage *SPDThumb(CGFloat d) {
+static UIImage *SPDThumb(CGFloat d, UIColor *c) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(d, d), NO, 0);
-    [[UIColor whiteColor] setFill];
+    [c setFill];
     [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, d, d)] fill];
     UIImage *i = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return i;
 }
 
-static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r) {
+// Mau chu/icon tuong phan voi nen `c`
+static UIColor *SPDContrast(UIColor *c) {
+    CGFloat r = 1, g = 1, b = 1, a = 1;
+    [c getRed:&r green:&g blue:&b alpha:&a];
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 0.6 ? [UIColor blackColor] : [UIColor whiteColor];
+}
+
+// Anh bia bo goc (hoac tron + vien trang)
+static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r, BOOL ring) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef cg = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(cg);
     [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side) cornerRadius:r] addClip];
     if (img) {
         CGSize z = img.size;
@@ -76,6 +91,25 @@ static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r) {
         [[UIColor colorWithWhite:0.2 alpha:1] setFill];
         UIRectFill(CGRectMake(0, 0, side, side));
     }
+    CGContextRestoreGState(cg);
+    if (ring) {
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(CGRectMake(0, 0, side, side), 2, 2) cornerRadius:MAX(0, r - 2)];
+        p.lineWidth = 4;
+        [[UIColor colorWithWhite:1 alpha:.9] setStroke];
+        [p stroke];
+    }
+    UIImage *o = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return o;
+}
+
+// Anh bia thu nho ve 48x48: phong to ra se mo nhu "Full App Display"
+static UIImage *SPDBlurSmall(UIImage *a) {
+    if (!a) return nil;
+    CGFloat s = 48;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(s, s), YES, 1);
+    CGContextSetInterpolationQuality(UIGraphicsGetCurrentContext(), kCGInterpolationHigh);
+    [a drawInRect:CGRectMake(0, 0, s, s)];
     UIImage *o = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     return o;
@@ -193,6 +227,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 
 @implementation SPDPanel {
     CAGradientLayer *_bg;
+    CALayer *_artBg, *_artDim;
     NSArray *_blobs;
     SPDBackground *_bgMedia;
     UIImageView *_art;
@@ -202,13 +237,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     UIButton *_play, *_prev, *_next, *_back, *_fwd, *_close, *_mode, *_tTrash, *_tMark, *_tA, *_tB;
     UITableView *_table;
     NSArray *_lines;
-    BOOL _synced, _dragging, _active, _dirty;
+    BOOL _synced, _dragging, _active, _dirty, _desktop, _dsk;
     NSInteger _idx;
     int _lastSec;
     NSTimer *_timer;
     NSString *_loadKey;
-    UIImage *_shownArt, *_ambientSrc, *_icoPlay, *_icoPause;
-    UIColor *_accent;
+    UIImage *_shownArt, *_ambientSrc, *_blurSrc, *_icoPlay, *_icoPause;
+    UIColor *_accent, *_cText, *_cBtn, *_cSlider, *_cHi;
     CGFloat _artSide, _hW, _lastW, _lastH;
     NSTimeInterval _curT;
     NSMutableDictionary *_heights;
@@ -256,8 +291,19 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _bg.colors = @[ (id)[UIColor colorWithRed:.14 green:.14 blue:.18 alpha:1].CGColor,
                     (id)[UIColor colorWithRed:.03 green:.03 blue:.04 alpha:1].CGColor ];
     [self.layer insertSublayer:_bg atIndex:0];
+    // Desktop: nen mo theo anh bia (kieu Full App Display) + lop lam toi
+    _artBg = [CALayer layer];
+    _artBg.contentsGravity = kCAGravityResizeAspectFill;
+    _artBg.masksToBounds = YES;
+    _artBg.hidden = YES;
+    [self.layer insertSublayer:_artBg above:_bg];
+    _artDim = [CALayer layer];
+    _artDim.backgroundColor = [UIColor colorWithWhite:0 alpha:.45].CGColor;
+    _artDim.hidden = YES;
+    [self.layer insertSublayer:_artDim above:_artBg];
+
     NSMutableArray *bl = [NSMutableArray array];
-    CALayer *prev = _bg;
+    CALayer *prev = _artDim;
     for (int i = 0; i < 3; i++) {
         CAGradientLayer *b = [CAGradientLayer layer];
         b.type = @"radial";
@@ -274,7 +320,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     // Nen tuy chinh (anh/video) nam tren cac lop mau, duoi toan bo noi dung
     _bgMedia = [[SPDBackground alloc] initWithHost:self.layer above:prev];
     [_bgMedia reload];
-    for (CALayer *b in _blobs) b.hidden = _bgMedia.enabled;
 
     _heights = [NSMutableDictionary new];
     _idx = -1; _lastSec = -1; _dirty = YES;
@@ -296,10 +341,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _cur.text = @"0:00"; _tot.text = @"0:00";
 
     _slider = [UISlider new];
-    _slider.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:.92];
-    _slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:.25];
-    [_slider setThumbImage:SPDThumb(12) forState:UIControlStateNormal];
-    [_slider setThumbImage:SPDThumb(20) forState:UIControlStateHighlighted];
     [_slider addTarget:self action:@selector(sDown) forControlEvents:UIControlEventTouchDown];
     [_slider addTarget:self action:@selector(sChg) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(sUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
@@ -312,16 +353,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _back = [self btn:nil title:@"-15s" sel:@selector(onBack)];
     _prev = [self btn:SPDIcon(2, 28) title:nil sel:@selector(onPrev)];
     _play = [self btn:_icoPlay title:nil sel:@selector(onPlay)];
-    _play.tintColor = [UIColor blackColor];
-    _play.backgroundColor = [UIColor whiteColor];
-    _play.layer.cornerRadius = 32;
     _next = [self btn:SPDIcon(3, 28) title:nil sel:@selector(onNext)];
     _fwd  = [self btn:nil title:@"+15s" sel:@selector(onFwd)];
     _close = [self btn:SPDIcon(4, 30) title:nil sel:@selector(onClose)];
     _mode = [self btn:nil title:@"" sel:@selector(onMode)];
     _mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
 
-    // Cong cu: Rac (giữ lâu = chặn nghệ sĩ) + Luu luon hien; Loop A-B chi hien khi bat trong Cai dat
+    // Cong cu: Rac (giu lau = chan nghe si) + Luu luon hien; Loop A-B chi hien khi bat trong Cai dat
     _tTrash = [self toolBtn:@"Rác" sel:@selector(onTrash)];
     [_tTrash addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onTrashArtist:)]];
     _tMark = [self toolBtn:@"Lưu" sel:@selector(onMark)];
@@ -343,14 +381,12 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _big.numberOfLines = 0;
     _big.textAlignment = NSTextAlignmentCenter;
     _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
-    _big.textColor = [UIColor whiteColor];
     _big.backgroundColor = [UIColor clearColor];
     [_bigBox addSubview:_big];
     _nextL = [UILabel new];
     _nextL.numberOfLines = 0;
     _nextL.textAlignment = NSTextAlignmentCenter;
     _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
-    _nextL.textColor = [UIColor colorWithWhite:1 alpha:.35];
     _nextL.backgroundColor = [UIColor clearColor];
     [_bigBox addSubview:_nextL];
 
@@ -358,7 +394,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 0;
     _status.font = [UIFont systemFontOfSize:16];
-    _status.textColor = [UIColor colorWithWhite:1 alpha:.5];
     _status.backgroundColor = [UIColor clearColor];
     _status.userInteractionEnabled = NO;
     [self addSubview:_status];
@@ -373,6 +408,9 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _toast.alpha = 0;
     [self addSubview:_toast];
 
+    _desktop = ([SPDPrefs uiStyle] == 1);
+    [self applyColors];
+
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(onTrack) name:SPDTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(onState) name:SPDStateChangedNotification object:nil];
@@ -383,16 +421,97 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     return self;
 }
 
+#pragma mark Style & colours (dung chung cho Classic va Desktop)
+
+// Phong chu + hinh dang nut theo giao dien (Desktop tren man hinh rong)
+- (void)applyStyle {
+    BOOL d = _dsk;
+    _title.font = [UIFont boldSystemFontOfSize:d ? 34 : 24];
+    _artist.font = [UIFont systemFontOfSize:d ? 24 : 17];
+    _back.hidden = _fwd.hidden = d;
+    _play.layer.cornerRadius = d ? 0 : 32;
+    [self applyColors];
+}
+
+- (void)applyColors {
+    UIColor *w = [UIColor whiteColor];
+    _cText = [SPDPrefs colorForKey:SPD_K_CTEXT fallback:w];
+    _cBtn = [SPDPrefs colorForKey:SPD_K_CBTN fallback:w];
+    _cSlider = [SPDPrefs colorForKey:SPD_K_CSLIDER fallback:w];
+    _cHi = [SPDPrefs colorForKey:SPD_K_CHI fallback:w];
+
+    _title.textColor = _cText;
+    _artist.textColor = [_cText colorWithAlphaComponent:.7];
+    _cur.textColor = _tot.textColor = [_cText colorWithAlphaComponent:.6];
+    _status.textColor = [_cText colorWithAlphaComponent:.5];
+    _nextL.textColor = [_cText colorWithAlphaComponent:.35];
+    _big.textColor = _cHi;
+
+    UIColor *bt = [_cBtn colorWithAlphaComponent:.85];
+    for (UIButton *b in @[ _back, _fwd, _mode, _tTrash, _tMark ]) [b setTitleColor:bt forState:UIControlStateNormal];
+    for (UIButton *b in @[ _tTrash, _tMark ]) b.layer.borderColor = [_cBtn colorWithAlphaComponent:.35].CGColor;
+    _prev.tintColor = _next.tintColor = _close.tintColor = _cBtn;
+    if (_dsk) { _play.tintColor = _cBtn; _play.backgroundColor = [UIColor clearColor]; }
+    else { _play.tintColor = SPDContrast(_cBtn); _play.backgroundColor = _cBtn; }
+
+    _slider.minimumTrackTintColor = _cSlider;
+    _slider.maximumTrackTintColor = [_cSlider colorWithAlphaComponent:.25];
+    [_slider setThumbImage:SPDThumb(12, _cSlider) forState:UIControlStateNormal];
+    [_slider setThumbImage:SPDThumb(20, _cSlider) forState:UIControlStateHighlighted];
+    [self updateMarkers];
+}
+
+// Nen: nen tuy chinh > nen mo theo anh bia (Desktop) > mau/bang mau + dom sang
+- (void)updateBackdrop {
+    BOOL media = _bgMedia.enabled;
+    BOOL art = _desktop && [SPDPrefs boolForKey:SPD_K_ARTBG] && !media && _artBg.contents != nil;
+    _artBg.hidden = _artDim.hidden = !art;
+    for (CALayer *b in _blobs) b.hidden = media || art;
+}
+
+- (void)updateSpin {
+    BOOL want = _active && [SPDPrefs boolForKey:SPD_K_ROUND] && [SPDPrefs boolForKey:SPD_K_SPIN];
+    CALayer *l = _art.layer;
+    if (!want) {
+        [l removeAnimationForKey:@"spin"];
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        return;
+    }
+    if (![l animationForKey:@"spin"]) {
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        a.fromValue = @0; a.toValue = @(M_PI * 2);
+        a.duration = 16; a.repeatCount = HUGE_VALF;
+        a.removedOnCompletion = NO;
+        [l addAnimation:a forKey:@"spin"];
+    }
+    BOOL playing = [SPDMedia shared].playing;
+    if (!playing && l.speed != 0) {
+        CFTimeInterval t = [l convertTime:CACurrentMediaTime() fromLayer:nil];
+        l.speed = 0; l.timeOffset = t;
+    } else if (playing && l.speed == 0) {
+        CFTimeInterval p = l.timeOffset;
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        CFTimeInterval since = [l convertTime:CACurrentMediaTime() fromLayer:nil] - p;
+        l.beginTime = since;
+    }
+}
+
 // Bo cuc thich ung: man hinh rong (iPad) chia doi trai/phai; man hinh hep (iPhone) xep doc.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
     BOOL compact = W < 600;
+    _desktop = ([SPDPrefs uiStyle] == 1);
+    BOOL dsk = _desktop && !compact;
+    if (dsk != _dsk) { _dsk = dsk; [self applyStyle]; }
     CGFloat m = compact ? 20 : 24, top = compact ? 48 : 60;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bg.frame = self.bounds;
+    _artBg.frame = self.bounds;
+    _artDim.frame = self.bounds;
     [_bgMedia setFrame:self.bounds];
     CGFloat S = MAX(W, H) * 1.15;
     CGPoint ps[3] = { CGPointMake(W * .12, H * .12), CGPointMake(W * .92, H * .38), CGPointMake(W * .5, H * 1.0) };
@@ -404,15 +523,19 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     [CATransaction commit];
     if (fabs(W - _lastW) > 1 || fabs(H - _lastH) > 1) { _lastW = W; _lastH = H; [self updateMotion]; }
 
-    NSTextAlignment al = compact ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    NSTextAlignment al = compact ? NSTextAlignmentCenter : (dsk ? NSTextAlignmentCenter : NSTextAlignmentLeft);
     _title.textAlignment = al; _artist.textAlignment = al;
+
+    CGFloat gap1 = dsk ? 20 : (compact ? 12 : 14), th = dsk ? 44 : (compact ? 28 : 30), ah = dsk ? 32 : (compact ? 20 : 22);
+    CGFloat gap2 = dsk ? 20 : (compact ? 10 : 14), tgp = compact ? 2 : 6, ctl = dsk ? 64 : 72;
+    CGFloat fixedH = gap1 + th + ah + gap2 + 28 + 16 + tgp + ctl;
 
     CGFloat inner, side, y;
     CGRect tf = CGRectZero;
     if (!compact) {
-        CGFloat leftW = MIN(380, floor(W * 0.42));
+        CGFloat leftW = dsk ? MIN(480, floor(W * 0.46)) : MIN(380, floor(W * 0.42));
         inner = leftW - m * 2;
-        CGFloat fixedH = 202, avail = H - top - m;
+        CGFloat avail = H - top - m;
         side = MAX(60, MIN(inner, avail - fixedH));
         y = top + MAX(0, (avail - (side + fixedH)) / 2);
         tf = CGRectMake(leftW + 8, 0, W - leftW - 8 - m, H);
@@ -430,21 +553,28 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     CGFloat tbw = 54, tg = 6, tn = (CGFloat)tb.count, tx = W - m - (tbw * tn + tg * (tn - 1));
     for (NSUInteger i = 0; i < tb.count; i++) ((UIButton *)tb[i]).frame = CGRectMake(tx + (tbw + tg) * i, compact ? 12 : 18, tbw, 32);
 
+    BOOL rnd = [SPDPrefs boolForKey:SPD_K_ROUND];
     _art.frame = CGRectMake(m + (inner - side) / 2, y, side, side);
-    _art.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_art.bounds cornerRadius:12].CGPath;
-    y += side + (compact ? 12 : 14);
-    CGFloat th = compact ? 28 : 30, ah = compact ? 20 : 22;
+    _art.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_art.bounds cornerRadius:rnd ? side / 2 : 12].CGPath;
+    y += side + gap1;
     _title.frame = CGRectMake(m, y, inner, th); y += th;
-    _artist.frame = CGRectMake(m, y, inner, ah); y += ah + (compact ? 10 : 14);
+    _artist.frame = CGRectMake(m, y, inner, ah); y += ah + gap2;
     _slider.frame = CGRectMake(m, y, inner, 28); y += 28;
     _cur.frame = CGRectMake(m, y, inner / 2, 16);
-    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + (compact ? 2 : 6);
-    CGFloat bw = inner / 5;
-    _back.frame = CGRectMake(m, y + 12, bw, 48);
-    _prev.frame = CGRectMake(m + bw, y + 12, bw, 48);
-    _play.frame = CGRectMake(m + bw * 2 + (bw - 64) / 2, y + 4, 64, 64);
-    _next.frame = CGRectMake(m + bw * 3, y + 12, bw, 48);
-    _fwd.frame = CGRectMake(m + bw * 4, y + 12, bw, 48);
+    _tot.frame = CGRectMake(m + inner / 2, y, inner / 2, 16); y += 16 + tgp;
+    if (dsk) {   // Desktop: chi 3 nut prev / play / next, khong vong tron
+        CGFloat bw3 = inner / 3;
+        _prev.frame = CGRectMake(m, y + 8, bw3, 48);
+        _play.frame = CGRectMake(m + bw3, y, bw3, 64);
+        _next.frame = CGRectMake(m + bw3 * 2, y + 8, bw3, 48);
+    } else {
+        CGFloat bw = inner / 5;
+        _back.frame = CGRectMake(m, y + 12, bw, 48);
+        _prev.frame = CGRectMake(m + bw, y + 12, bw, 48);
+        _play.frame = CGRectMake(m + bw * 2 + (bw - 64) / 2, y + 4, 64, 64);
+        _next.frame = CGRectMake(m + bw * 3, y + 12, bw, 48);
+        _fwd.frame = CGRectMake(m + bw * 4, y + 12, bw, 48);
+    }
     if (compact) {
         CGFloat y0 = y + 72 + 4;
         tf = CGRectMake(m, y0, W - 2 * m, MAX(40, H - y0));
@@ -463,6 +593,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     if (_active && fabs(side - _artSide) > 2) {
         _artSide = side; _shownArt = nil; _art.image = nil; [self refreshArt];
     }
+    [self updateBackdrop];
     [self updateMarkers];
 }
 
@@ -478,12 +609,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     }
     [_bgMedia setActive:a];
     [self updateMotion];
+    [self updateSpin];
     [self syncTimer];
 }
 
-// Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien va khong dung nen tuy chinh)
+// Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien va dang hien dom sang)
 - (void)updateMotion {
-    BOOL on = _active && !_bgMedia.enabled && [SPDPrefs boolForKey:SPD_K_MOTION];
+    BOOL on = _active && !_bgMedia.enabled && !(_desktop && !_artBg.hidden) && [SPDPrefs boolForKey:SPD_K_MOTION];
     CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
     NSArray *dur = @[ @17, @23, @29 ];
     for (int i = 0; i < 3; i++) {
@@ -540,7 +672,17 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     CGFloat side = _art.bounds.size.width;
     if (side <= 0) return;
     _shownArt = a;
-    _art.image = SPDRound(a, side, 12);
+    BOOL rnd = [SPDPrefs boolForKey:SPD_K_ROUND];
+    _art.image = SPDRound(a, side, rnd ? side / 2 : 12, rnd);
+    if (a != _blurSrc) {
+        _blurSrc = a;
+        UIImage *b = SPDBlurSmall(a);
+        CATransition *t = [CATransition animation];
+        t.duration = 0.8; t.type = kCATransitionFade;
+        [_artBg addAnimation:t forKey:@"fade"];
+        _artBg.contents = b ? (id)b.CGImage : nil;
+    }
+    [self updateBackdrop];
     [self applyAmbient:a force:NO];
 }
 
@@ -564,20 +706,26 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     [self refreshArt];
     [_play setImage:(m.playing ? _icoPause : _icoPlay) forState:UIControlStateNormal];
     [self syncTimer];
+    [self updateSpin];
     [self updateMarkers];
     [self tick];
 }
 
 - (void)onPrefs {
+    _desktop = ([SPDPrefs uiStyle] == 1);
     _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
     _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
     [_heights removeAllObjects];
     [_bgMedia reload];
     [_bgMedia setActive:_active];
-    for (CALayer *b in _blobs) b.hidden = _bgMedia.enabled;
     if (![SPDPrefs boolForKey:SPD_K_LOOP] && ([SPDTools loopA] >= 0 || [SPDTools loopB] >= 0)) [SPDTools clearLoop];
+    [self applyStyle];
     [self applyAmbient:[SPDMedia shared].artwork force:YES];
+    _shownArt = nil; _art.image = nil;
+    if (_active) [self refreshArt];
+    [self updateBackdrop];
     [self updateMotion];
+    [self updateSpin];
     [self applyMode];
     [self syncTimer];
     [self setNeedsLayout];
@@ -620,11 +768,12 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     CGFloat x0 = _slider.frame.origin.x + tr.origin.x, w = tr.size.width, cy = CGRectGetMidY(_slider.frame);
     [self placeMarker:_mkA at:a x0:x0 w:w cy:cy dur:d];
     [self placeMarker:_mkB at:b x0:x0 w:w cy:cy dur:d];
-    UIColor *off = [UIColor colorWithWhite:1 alpha:.8];
+    UIColor *off = [(_cBtn ?: [UIColor whiteColor]) colorWithAlphaComponent:.8];
     [_tA setTitleColor:a >= 0 ? _accent : off forState:UIControlStateNormal];
     [_tB setTitleColor:b >= 0 ? _accent : off forState:UIControlStateNormal];
-    _tA.layer.borderColor = (a >= 0 ? _accent : [UIColor colorWithWhite:1 alpha:.3]).CGColor;
-    _tB.layer.borderColor = (b >= 0 ? _accent : [UIColor colorWithWhite:1 alpha:.3]).CGColor;
+    UIColor *line = [(_cBtn ?: [UIColor whiteColor]) colorWithAlphaComponent:.35];
+    _tA.layer.borderColor = (a >= 0 ? _accent : line).CGColor;
+    _tB.layer.borderColor = (b >= 0 ? _accent : line).CGColor;
 }
 
 - (void)onTrash { [SPDTools trashCurrentTrack]; [self toast:@"Đã ném bài vào thùng rác"]; }
@@ -692,6 +841,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     NSTimeInterval en = (row + 1 < (NSInteger)_lines.count) ? ((SPDLine *)_lines[row + 1]).time : st + 4;
     NSTimeInterval span = MAX(0.4, en - st);
     CGFloat frac = MIN(1, MAX(0, (tt - st) / (span * 0.85)));
+    UIColor *hi = _cHi ?: [UIColor whiteColor];
     NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:s
         attributes:@{ NSFontAttributeName: SPDRowFont(), NSForegroundColorAttributeName: [UIColor clearColor] }];
     NSMutableArray *rs = [NSMutableArray array];
@@ -708,27 +858,38 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         double w = r.length + 1;
         NSRange reg = NSMakeRange(pos, NSMaxRange(r) - pos);
         if (cum + w <= p) {
-            [as addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor] range:reg];
+            [as addAttribute:NSForegroundColorAttributeName value:hi range:reg];
             pos = NSMaxRange(r);
         } else {
-            if (cum < p) [as addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:1 alpha:(p - cum) / w] range:reg];
+            if (cum < p) [as addAttribute:NSForegroundColorAttributeName value:[hi colorWithAlphaComponent:(p - cum) / w] range:reg];
             break;
         }
         cum += w;
     }
-    if (frac >= 1) [as addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor] range:NSMakeRange(0, s.length)];
+    if (frac >= 1) [as addAttribute:NSForegroundColorAttributeName value:hi range:NSMakeRange(0, s.length)];
     return as;
 }
 
 - (void)styleCell:(SPDLyricCell *)c row:(NSInteger)r {
     if (!c || r < 0 || r >= (NSInteger)_lines.count) return;
     c.lbl.font = SPDRowFont();
-    if (_synced && [self effMode] == SPDLyricModeWord && r == _idx) {
+    c.lbl.textAlignment = _desktop ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    SPDLyricMode mode = [self effMode];
+    if (_synced && mode == SPDLyricModeWord && r == _idx) {
         c.lbl.attributedText = [self wordAttr:r t:_curT];
     } else {
         c.lbl.attributedText = nil;
         c.lbl.text = ((SPDLine *)_lines[r]).text;
         c.lbl.textColor = [self colorForRow:r];
+    }
+    // Desktop + Danh sach: dong cang xa dong hien tai cang "mo" (render do phan giai thap roi phong to)
+    if (_desktop && _synced && mode == SPDLyricModeList && r != _idx) {
+        NSInteger d = labs((long)(r - _idx));
+        CGFloat k = d == 1 ? .6 : (d == 2 ? .42 : .3);
+        c.lbl.layer.shouldRasterize = YES;
+        c.lbl.layer.rasterizationScale = k * [UIScreen mainScreen].scale;
+    } else {
+        c.lbl.layer.shouldRasterize = NO;
     }
 }
 
@@ -765,10 +926,16 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 }
 
 - (UIColor *)colorForRow:(NSInteger)r {
+    UIColor *txt = _cText ?: [UIColor whiteColor], *hi = _cHi ?: [UIColor whiteColor];
     SPDLyricMode m = [self effMode];
-    if (!_synced) return [UIColor colorWithWhite:1 alpha:.85];
-    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return r == _idx ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.8];
-    return r == _idx ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.4];
+    if (!_synced) return [txt colorWithAlphaComponent:.85];
+    if (r == _idx) return hi;
+    if (m == SPDLyricModeStream || m == SPDLyricModeWord) return [txt colorWithAlphaComponent:.8];
+    if (_desktop) {
+        NSInteger d = labs((long)(r - _idx));
+        return [txt colorWithAlphaComponent:(d == 1 ? .55 : (d == 2 ? .4 : .28))];
+    }
+    return [txt colorWithAlphaComponent:.4];
 }
 
 - (void)tick {
@@ -830,7 +997,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         CGRect r = [txt boundingRectWithSize:CGSizeMake(MAX(_hW, 50), CGFLOAT_MAX)
                                      options:NSStringDrawingUsesLineFragmentOrigin
                                   attributes:@{ NSFontAttributeName: SPDRowFont() } context:nil];
-        n = @(ceil(r.size.height) + 16);
+        n = @(ceil(r.size.height) + (_desktop ? 26 : 16));
         _heights[@(ip.row)] = n;
     }
     return n.floatValue;

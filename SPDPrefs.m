@@ -14,7 +14,9 @@ static NSDictionary *Defs(void) {
         d = @{ SPD_K_MODE: @0, SPD_K_AUTO: @YES, SPD_K_AMBIENT: @YES, SPD_K_MOTION: @YES,
                SPD_K_HANDLE: @NO, SPD_K_FONT: @30, SPD_K_OFFSET: @0, SPD_K_DUMP: @NO,
                SPD_K_SCHEME: @0, SPD_K_MINI: @0, SPD_K_NETEASE: @YES, SPD_K_TRASH: @YES,
-               SPD_K_LOOP: @NO, SPD_K_BG: @NO, SPD_K_BGDIM: @40, SPD_K_BGVER: @0 };
+               SPD_K_LOOP: @NO, SPD_K_BG: @NO, SPD_K_BGDIM: @40, SPD_K_BGVER: @0,
+               SPD_K_UI: @-1, SPD_K_CTEXT: @-1, SPD_K_CBTN: @-1, SPD_K_CSLIDER: @-1, SPD_K_CHI: @-1,
+               SPD_K_ROUND: @NO, SPD_K_SPIN: @NO, SPD_K_ARTBG: @YES };
     });
     return d;
 }
@@ -48,6 +50,18 @@ static NSDictionary *Defs(void) {
 + (SPDLyricMode)mode { return (SPDLyricMode)MAX(0, MIN(3, [self intForKey:SPD_K_MODE])); }
 + (CGFloat)fontSize { return MAX(20, MIN(52, [self intForKey:SPD_K_FONT])); }
 + (NSInteger)offsetMs { return [self intForKey:SPD_K_OFFSET]; }
+
++ (NSInteger)uiStyle {
+    NSInteger v = [self intForKey:SPD_K_UI];
+    if (v == 0 || v == 1) return v;
+    return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad ? 1 : 0;
+}
+
++ (UIColor *)colorForKey:(NSString *)k fallback:(UIColor *)fb {
+    NSInteger v = [self intForKey:k];
+    if (v < 0) return fb;
+    return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1];
+}
 
 #pragma mark - Spotify <-> SpringBoard (notifyd state 64-bit, khong can file chung vi Spotify bi sandbox)
 

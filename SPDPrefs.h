@@ -1,4 +1,4 @@
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 
 extern NSString *const SPDPrefsChangedNotification;
@@ -19,6 +19,14 @@ extern NSString *const SPDPrefsChangedNotification;
 #define SPD_K_BG      @"SPD_bg"        // dung nen tuy chinh (anh/video)
 #define SPD_K_BGDIM   @"SPD_bgdim"     // do toi nen, %
 #define SPD_K_BGVER   @"SPD_bgver"     // tang khi doi file nen (de panel nap lai)
+#define SPD_K_UI      @"SPD_ui"        // giao dien: -1 tu dong, 0 Classic, 1 Desktop
+#define SPD_K_CTEXT   @"SPD_c_text"    // mau chu (RGB int, -1 = tu dong)
+#define SPD_K_CBTN    @"SPD_c_btn"     // mau nut
+#define SPD_K_CSLIDER @"SPD_c_slider"  // mau thanh keo
+#define SPD_K_CHI     @"SPD_c_hi"      // mau loi dang hat
+#define SPD_K_ROUND   @"SPD_round"     // anh bia tron
+#define SPD_K_SPIN    @"SPD_spin"      // anh bia tron xoay khi phat
+#define SPD_K_ARTBG   @"SPD_artbg"     // Desktop: nen mo theo anh bia
 
 typedef NS_ENUM(NSInteger, SPDLyricMode) {
     SPDLyricModeSingle = 0, SPDLyricModeStream = 1, SPDLyricModeList = 2, SPDLyricModeWord = 3
@@ -32,6 +40,11 @@ typedef NS_ENUM(NSInteger, SPDLyricMode) {
 + (SPDLyricMode)mode;
 + (CGFloat)fontSize;
 + (NSInteger)offsetMs;
+
+// 0 = Classic, 1 = Desktop (tu dong: iPad -> Desktop, con lai -> Classic)
++ (NSInteger)uiStyle;
+// Mau tuy chinh luu dang 0xRRGGBB; gia tri am = tu dong (tra ve fallback)
++ (UIColor *)colorForKey:(NSString *)k fallback:(UIColor *)fb;
 
 // Dong bo sang SpringBoard (Mini lyrics noi): Spotify publish, SpringBoard subscribe
 + (void)publish;

@@ -10,6 +10,12 @@
 @interface SPDSettingsViewController : SPDPageViewController
 @end
 
-// Danh sach bookmark (kieu Bookmark cua Spicetify)
+// Chon mau (chu / nut / thanh keo / loi dang hat)
+@interface SPDColorViewController : SPDPageViewController
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *heading;
+@end
+
+// Danh sach bookmark
 @interface SPDBookmarksViewController : SPDPageViewController
 @end

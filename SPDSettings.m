@@ -16,6 +16,19 @@ static NSString *SPDTimeStr(NSTimeInterval t) {
     return [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
 }
 
+static UIColor *RGBInt(NSInteger v) {
+    return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1];
+}
+
+static UIView *Swatch(UIColor *c) {
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 26, 26)];
+    v.backgroundColor = c;
+    v.layer.cornerRadius = 13;
+    v.layer.borderWidth = 1;
+    v.layer.borderColor = [UIColor colorWithWhite:1 alpha:.4].CGColor;
+    return v;
+}
+
 #pragma mark - Base page
 
 @implementation SPDPageViewController {
@@ -96,14 +109,17 @@ static NSString *SPDTimeStr(NSTimeInterval t) {
 
 #pragma mark - Settings
 
-enum { SecLyr, SecUI, SecTheme, SecBG, SecTools, SecDiag, SecCount };
+enum { SecLyr, SecUI, SecColor, SecTheme, SecBG, SecTools, SecDiag, SecCount };
 
 static NSString *KeyForTag(NSInteger tag) {
     switch (tag) {
-        case SecUI * 100 + 0: return SPD_K_AUTO;
-        case SecUI * 100 + 1: return SPD_K_AMBIENT;
-        case SecUI * 100 + 2: return SPD_K_MOTION;
-        case SecUI * 100 + 3: return SPD_K_HANDLE;
+        case SecUI * 100 + 1: return SPD_K_AUTO;
+        case SecUI * 100 + 2: return SPD_K_AMBIENT;
+        case SecUI * 100 + 3: return SPD_K_MOTION;
+        case SecUI * 100 + 4: return SPD_K_HANDLE;
+        case SecUI * 100 + 6: return SPD_K_ROUND;
+        case SecUI * 100 + 7: return SPD_K_SPIN;
+        case SecUI * 100 + 8: return SPD_K_ARTBG;
         case SecLyr * 100 + 3: return SPD_K_NETEASE;
         case SecBG * 100 + 0: return SPD_K_BG;
         case SecTools * 100 + 0: return SPD_K_TRASH;
@@ -111,6 +127,9 @@ static NSString *KeyForTag(NSInteger tag) {
     }
     return nil;
 }
+
+static NSArray *ColorKeys(void) { return @[ SPD_K_CTEXT, SPD_K_CBTN, SPD_K_CSLIDER, SPD_K_CHI ]; }
+static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ)", @"Màu nút điều khiển", @"Màu thanh kéo", @"Màu lời đang hát" ]; }
 
 @interface SPDSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
@@ -123,7 +142,8 @@ static NSString *KeyForTag(NSInteger tag) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     switch (s) {
         case SecLyr: return 4;
-        case SecUI: return 5;
+        case SecUI: return 9;
+        case SecColor: return 4;
         case SecTheme: return [SPDTheme names].count;
         case SecBG: return 4;
         case SecTools: return 4;
@@ -131,14 +151,15 @@ static NSString *KeyForTag(NSInteger tag) {
     }
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"BẢNG MÀU", @"NỀN TÙY CHỆNH (ẢNH / VIDEO)", @"CÔNG CỤ", @"CHẨN ĐOÁN" ][s];
+    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"MÀU SẮC (CHỮ · NÚT · THANH KÉO)", @"BẢNG MÀU NỀN", @"NỀN TÙY CHỆNH (ẢNH / VIDEO)", @"CÔNG CỤ", @"CHẨN ĐOÁN" ][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     switch (s) {
-        case SecLyr: return @"Từng câu: chỉ hiện câu hiện tại. Tích lũy: câu đã hát hiện dần và giữ sáng. Danh sách: toàn bộ lời. Từng chữ: như tích lũy nhưng chữ hiện dần theo nhịp hát. Nguồn lời: LRCLIB, dự phòng Netease.";
-        case SecUI: return @"Mini lyrics nổi hiển thị ở lớp hệ thống (SpringBoard) nên xem được cả khi thoát Spotify; kéo để di chuyển. \"Ngoài Spotify\" = tự ẩn khi Spotify đang mở. Màu nền theo ảnh bìa chỉ áp dụng khi Bảng màu = Tự động. Nền chuyển động dùng thêm GPU.";
-        case SecTheme: return [NSString stringWithFormat:@"Tùy chỉnh: tạo Documents/%@-theme.ini (Filza → dữ liệu app Spotify) với các dòng top=, bottom=, blob1=, blob2=, blob3=, accent= (mã hex, ví dụ top=1a1a2e).", SPD_NAME];
-        case SecBG: return [NSString stringWithFormat:@"Áp dụng cho giao diện Now Playing. Video tự lặp và bị loại bỏ hoàn toàn âm thanh; nên dùng video ≤720p cho máy yếu. Hoặc chép file vào Documents/%@-bg.jpg | png | mp4 | mov bằng Filza.", SPD_NAME];
+        case SecLyr: return @"Từng câu: chỉ hiện câu hiện tại. Tích lũy: câu đã hát hiện dần và giữ sáng. Danh sách: toàn bộ lời (Desktop: dòng càng xa càng mờ). Từng chữ: như tích lũy nhưng chữ hiện dần theo nhịp hát. Nguồn lời: LRCLIB, dự phòng Netease.";
+        case SecUI: return @"Classic: bố cục gọn, có ±15s. Desktop: kiểu Spotify desktop / Full App Display — nền mờ theo ảnh bìa, ảnh + nút bên trái, lời cỡ lớn giữa màn hình. Tự động: iPad dùng Desktop, máy khác dùng Classic. Ảnh bìa tròn có viền trắng, có thể xoay khi phát. Mini lyrics nổi ở lớp hệ thống (SpringBoard), xem được cả khi thoát Spotify; \"Ngoài Spotify\" = tự ẩn khi Spotify đang mở.";
+        case SecColor: return @"Áp dụng cho cả Classic và Desktop. \"Tự động\" = màu trắng mặc định.";
+        case SecTheme: return [NSString stringWithFormat:@"Bảng màu chỉnh nền (khi không dùng nền ảnh/video và không phải nền mờ Desktop). Tùy chỉnh: tạo Documents/%@-theme.ini với top=, bottom=, blob1=, blob2=, blob3=, accent= (mã hex).", SPD_NAME];
+        case SecBG: return [NSString stringWithFormat:@"Áp dụng cho cả hai giao diện. Video tự lặp và bị loại bỏ hoàn toàn âm thanh; nên dùng video ≤720p cho máy yếu. Hoặc chép file vào Documents/%@-bg.jpg | png | mp4 | mov bằng Filza.", SPD_NAME];
         case SecTools: return @"Thùng rác: nút Rác trong trình phát để bỏ qua bài; giữ lâu để chặn cả nghệ sĩ. Loop A–B: hiện hai nút A, B trên trình phát để lặp một đoạn (tắt mặc định để đỡ chiếm chỗ).";
         default: return [NSString stringWithFormat:@"Ghi ra Documents/%@-dump.txt (Filza → dữ liệu app Spotify) để gửi cho dev. %@ là dự án độc lập, không liên kết với Spotify AB.", SPD_NAME, SPD_NAME];
     }
@@ -193,16 +214,26 @@ static NSString *KeyForTag(NSInteger tag) {
                 c.accessoryView = [self sw:SPD_K_NETEASE tag:tag];
             }
             break;
-        case SecUI:
-            if (ip.row == 4) {
-                c.textLabel.text = @"Mini lyrics nổi";
+        case SecUI: {
+            NSArray *titles = @[ @"Giao diện", @"Tự mở khi vào Now Playing", @"Màu nền theo ảnh bìa", @"Nền chuyển động nhẹ", @"Hiện nút ♪ nổi",
+                                 @"Mini lyrics nổi", @"Ảnh bìa tròn", @"Xoay ảnh bìa khi phát", @"Nền mờ theo ảnh bìa (Desktop)" ];
+            c.textLabel.text = titles[ip.row];
+            if (ip.row == 0)
+                c.accessoryView = [self seg:@[ @"Tự động", @"Classic", @"Desktop" ] sel:[SPDPrefs intForKey:SPD_K_UI] + 1 width:MIN(300, tw - 200) action:@selector(segUI:)];
+            else if (ip.row == 5)
                 c.accessoryView = [self seg:@[ @"Tắt", @"Mọi nơi", @"Ngoài Spotify" ] sel:[SPDPrefs intForKey:SPD_K_MINI] width:MIN(300, tw - 200) action:@selector(segMini:)];
-            } else {
-                NSArray *titles = @[ @"Tự mở khi vào Now Playing", @"Màu nền theo ảnh bìa", @"Nền chuyển động nhẹ", @"Hiện nút ♪ nổi" ];
-                c.textLabel.text = titles[ip.row];
+            else
                 c.accessoryView = [self sw:KeyForTag(tag) tag:tag];
-            }
             break;
+        }
+        case SecColor: {
+            NSInteger v = [SPDPrefs intForKey:ColorKeys()[ip.row]];
+            c.textLabel.text = ColorNames()[ip.row];
+            c.detailTextLabel.text = v < 0 ? @"Tự động" : [NSString stringWithFormat:@"#%06X", (unsigned)v];
+            c.accessoryView = Swatch(v < 0 ? [UIColor whiteColor] : RGBInt(v));
+            c.selectionStyle = UITableViewCellSelectionStyleGray;
+            break;
+        }
         case SecTheme:
             c.textLabel.text = [SPDTheme names][ip.row];
             c.selectionStyle = UITableViewCellSelectionStyleGray;
@@ -255,7 +286,12 @@ static NSString *KeyForTag(NSInteger tag) {
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == SecTheme) {
+    if (ip.section == SecColor) {
+        SPDColorViewController *vc = [SPDColorViewController new];
+        vc.key = ColorKeys()[ip.row];
+        vc.heading = ColorNames()[ip.row];
+        [self.navigationController pushViewController:vc animated:YES];
+    } else if (ip.section == SecTheme) {
         [SPDPrefs setInt:ip.row forKey:SPD_K_SCHEME];
         [t reloadData];
     } else if (ip.section == SecBG && ip.row == 1) {
@@ -320,6 +356,7 @@ static NSString *KeyForTag(NSInteger tag) {
 
 - (void)segMode:(UISegmentedControl *)s { [SPDPrefs setInt:s.selectedSegmentIndex forKey:SPD_K_MODE]; }
 - (void)segMini:(UISegmentedControl *)s { [SPDPrefs setInt:s.selectedSegmentIndex forKey:SPD_K_MINI]; }
+- (void)segUI:(UISegmentedControl *)s { [SPDPrefs setInt:s.selectedSegmentIndex - 1 forKey:SPD_K_UI]; }
 - (void)stepFont:(UIStepper *)s {
     [SPDPrefs setInt:(NSInteger)s.value forKey:SPD_K_FONT];
     [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:SecLyr]].detailTextLabel.text = [NSString stringWithFormat:@"%d pt", (int)s.value];
@@ -335,6 +372,73 @@ static NSString *KeyForTag(NSInteger tag) {
 - (void)swChanged:(UISwitch *)s {
     NSString *k = KeyForTag(s.tag);
     if (k) [SPDPrefs setBool:s.on forKey:k];
+}
+@end
+
+#pragma mark - Colour picker
+
+static NSArray *Presets(void) {
+    return @[ @[ @"Trắng", @0xFFFFFF ], @[ @"Đen", @0x000000 ], @[ @"Xám", @0x9CA3AF ], @[ @"Xanh Spotify", @0x1ED760 ],
+              @[ @"Đỏ", @0xFF4D4D ], @[ @"Cam", @0xFF9F43 ], @[ @"Vàng", @0xFFD93D ], @[ @"Chanh", @0xA3E635 ],
+              @[ @"Lục lam", @0x2DD4BF ], @[ @"Xanh lơ", @0x38BDF8 ], @[ @"Xanh dương", @0x3B82F6 ],
+              @[ @"Tím", @0xA855F7 ], @[ @"Hồng", @0xEC4899 ] ];
+}
+
+@interface SPDColorViewController () <UITableViewDataSource, UITableViewDelegate>
+@end
+
+@implementation SPDColorViewController
+
+- (NSString *)pageTitleText { return self.heading ?: @"Màu"; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 1 ? (NSInteger)Presets().count : 1; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"MẶC ĐỊNH", @"MÀU CÓ SẵN", @"TỰ NHẬP" ][s]; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return s == 2 ? @"Nhập 6 ký tự hex, ví dụ FF8800." : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    NSInteger cur = [SPDPrefs intForKey:self.key];
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    c.selectionStyle = UITableViewCellSelectionStyleGray;
+    if (ip.section == 0) {
+        c.textLabel.text = [(cur < 0 ? @"✓ " : @"") stringByAppendingString:@"Tự động (trắng)"];
+        c.accessoryView = Swatch([UIColor whiteColor]);
+    } else if (ip.section == 1) {
+        NSArray *p = Presets()[ip.row];
+        NSInteger hx = [p[1] integerValue];
+        c.textLabel.text = [(cur == hx ? @"✓ " : @"") stringByAppendingString:p[0]];
+        c.accessoryView = Swatch(RGBInt(hx));
+    } else {
+        c.textLabel.text = @"Nhập mã hex…";
+        c.detailTextLabel.text = cur < 0 ? nil : [NSString stringWithFormat:@"#%06X", (unsigned)cur];
+    }
+    return c;
+}
+
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 0) { [SPDPrefs setInt:-1 forKey:self.key]; [t reloadData]; }
+    else if (ip.section == 1) { [SPDPrefs setInt:[Presets()[ip.row][1] integerValue] forKey:self.key]; [t reloadData]; }
+    else {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Mã màu hex" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"FF8800";
+            tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+            tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        }];
+        [ac addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        __weak UIAlertController *wac = ac;
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSString *s = [wac.textFields.firstObject.text stringByReplacingOccurrencesOfString:@"#" withString:@""];
+            unsigned hx = 0;
+            if (s.length == 6 && [[NSScanner scannerWithString:s] scanHexInt:&hx]) {
+                [SPDPrefs setInt:hx forKey:self.key];
+                [self.table reloadData];
+            }
+        }]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }
 }
 @end
 
