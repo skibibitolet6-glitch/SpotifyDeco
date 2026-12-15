@@ -11,30 +11,31 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install tools
-        run: brew install ldid make dpkg
-
-      - name: Install Theos + SDKs
-        run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          mkdir -p "$HOME/theos/sdks"
-          cp -R /tmp/sdks/*.sdk "$HOME/theos/sdks/"
-          ls "$HOME/theos/sdks"
+      - name: Cai dat Theos (toolchain Linux + SDK)
+        uses: Randomblock1/theos-action@v1
 
       - name: Build (armv7 + arm64)
         run: |
-          export THEOS="$HOME/theos"
+          export THEOS="${THEOS:-$GITHUB_WORKSPACE/theos}"
+          echo "THEOS=$THEOS"
+          # Du phong: neu action khong cai san SDK thi tu lay
+          if [ -z "$(ls "$THEOS/sdks" 2>/dev/null)" ]; then
+            git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+            mkdir -p "$THEOS/sdks"
+            cp -R /tmp/sdks/*.sdk "$THEOS/sdks/"
+          fi
+          ls "$THEOS/sdks"
           ALL=$(ls "$THEOS/sdks" | sed -nE 's/^iPhoneOS([0-9]+\.[0-9]+)\.sdk$/\1/p' | sort -V)
-          # SDK 9.3 thieu tbd (liblaunch) voi ld moi -> dung SDK 11.x (van co armv7), deployment target van 9.0
+          # Uu tien SDK 11.x (van co armv7); deployment target van 9.0
           SDK=$(echo "$ALL" | awk -F. '$1>=11' | head -1)
           [ -z "$SDK" ] && SDK=$(echo "$ALL" | awk -F. '$1>=9' | head -1)
           echo "Using SDK $SDK"
-          gmake package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
+          make package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
 
       - uses: actions/upload-artifact@v4
         with:
