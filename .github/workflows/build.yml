@@ -35,7 +35,11 @@ jobs:
           SDK=$(echo "$ALL" | awk -F. '$1>=11' | head -1)
           [ -z "$SDK" ] && SDK=$(echo "$ALL" | awk -F. '$1>=9' | head -1)
           echo "Using SDK $SDK"
-          make package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0
+
+          # Xoa co cu khong tuong thich voi Clang tren Linux
+          sed -i 's/-Wno-deprecated-module-dot-map//g' "$THEOS/makefiles/targets/Darwin/iphone.mk" 2>/dev/null || true
+
+          make package FINALPACKAGE=1 TARGET=iphone:clang:$SDK:9.0 ADDITIONAL_CFLAGS="-Wno-unknown-warning-option"
 
       - uses: actions/upload-artifact@v4
         with:
