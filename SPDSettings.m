@@ -29,14 +29,17 @@ static UIView *Swatch(UIColor *c) {
     return v;
 }
 
+#pragma mark - Navigation (rieng cua tweak: ten lop bat dau bang SPD de lop nen trong suot bo qua)
+
+@interface SPDNavController : UINavigationController
+@end
+@implementation SPDNavController
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+@end
+
 #pragma mark - Base page
 
-@implementation SPDPageViewController {
-    UIView *_bar;
-    UILabel *_titleL;
-    UIButton *_backB;
-    BOOL _prevHidden;
-}
+@implementation SPDPageViewController
 
 - (NSString *)pageTitleText { return SPD_NAME; }
 
@@ -44,48 +47,25 @@ static UIView *Swatch(UIColor *c) {
     [super viewDidLoad];
     self.title = [self pageTitleText];
     self.view.backgroundColor = SPD_BG;
-
-    _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
+    _table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
+    _table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _table.backgroundColor = SPD_BG;
     _table.separatorColor = [UIColor colorWithWhite:1 alpha:.08];
     _table.dataSource = (id)self; _table.delegate = (id)self;
     [self.view addSubview:_table];
-
-    _bar = [UIView new];
-    _bar.backgroundColor = SPD_BG;
-    [self.view addSubview:_bar];
-    _backB = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_backB setTitle:@"\u2039" forState:UIControlStateNormal];
-    _backB.titleLabel.font = [UIFont systemFontOfSize:40];
-    [_backB setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [_backB addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:_backB];
-    _titleL = [UILabel new];
-    _titleL.text = [self pageTitleText];
-    _titleL.textAlignment = NSTextAlignmentCenter;
-    _titleL.font = [UIFont boldSystemFontOfSize:17];
-    _titleL.textColor = [UIColor whiteColor];
-    [_bar addSubview:_titleL];
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    CGFloat W = self.view.bounds.size.width, H = self.view.bounds.size.height;
-    _bar.frame = CGRectMake(0, 0, W, 64);
-    _backB.frame = CGRectMake(8, 18, 52, 46);
-    _titleL.frame = CGRectMake(70, 20, W - 140, 44);
-    _table.frame = CGRectMake(0, 64, W, H - 64);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    _prevHidden = self.navigationController.navigationBarHidden;
-    [self.navigationController setNavigationBarHidden:YES animated:NO];
+    UINavigationBar *nb = self.navigationController.navigationBar;
+    nb.barStyle = UIBarStyleBlack;
+    nb.translucent = NO;
+    nb.barTintColor = SPD_BG;
+    nb.tintColor = [UIColor whiteColor];
+    nb.titleTextAttributes = @{ NSForegroundColorAttributeName: [UIColor whiteColor] };
+    if (self.navigationController.viewControllers.firstObject == self && !self.navigationItem.leftBarButtonItem)
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone target:self action:@selector(goBack)];
     [_table reloadData];
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    [self.navigationController setNavigationBarHidden:_prevHidden animated:NO];
 }
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
@@ -107,9 +87,50 @@ static UIView *Swatch(UIColor *c) {
 }
 @end
 
+#pragma mark - Font picker
+
+@interface SPDFontViewController : SPDPageViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *heading;
+@end
+
+@implementation SPDFontViewController {
+    NSArray *_fams;
+}
+- (NSString *)pageTitleText { return self.heading ?: @"Phông chữ"; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    _fams = [[UIFont familyNames] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 1; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return (NSInteger)_fams.count + 1; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return @"Hiện mọi phông có trong máy (kể cả phông cài thêm). Phông thiếu ký tự tiếng Việt sẽ tự dùng phông hệ thống cho ký tự đó.";
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    NSString *cur = [SPDPrefs stringForKey:self.key];
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    c.selectionStyle = UITableViewCellSelectionStyleGray;
+    if (ip.row == 0) {
+        c.textLabel.text = [(cur.length ? @"" : @"✓ ") stringByAppendingString:@"Hệ thống (mặc định)"];
+    } else {
+        NSString *fam = _fams[ip.row - 1];
+        c.textLabel.text = [([cur isEqualToString:fam] ? @"✓ " : @"") stringByAppendingString:fam];
+        UIFont *f = [UIFont fontWithName:[UIFont fontNamesForFamilyName:fam].firstObject size:18];
+        if (f) c.textLabel.font = f;
+    }
+    return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    [SPDPrefs setString:(ip.row == 0 ? @"" : _fams[ip.row - 1]) forKey:self.key];
+    [t reloadData];
+}
+@end
+
 #pragma mark - Settings
 
-enum { SecLyr, SecUI, SecColor, SecTheme, SecBG, SecTools, SecDiag, SecCount };
+enum { SecLyr, SecUI, SecColor, SecFont, SecTheme, SecBG, SecTools, SecDiag, SecCount };
 
 static NSString *KeyForTag(NSInteger tag) {
     switch (tag) {
@@ -122,14 +143,22 @@ static NSString *KeyForTag(NSInteger tag) {
         case SecUI * 100 + 8: return SPD_K_ARTBG;
         case SecLyr * 100 + 3: return SPD_K_NETEASE;
         case SecBG * 100 + 0: return SPD_K_BG;
+        case SecBG * 100 + 4: return SPD_K_BGALL;
         case SecTools * 100 + 0: return SPD_K_TRASH;
         case SecTools * 100 + 3: return SPD_K_LOOP;
     }
     return nil;
 }
 
-static NSArray *ColorKeys(void) { return @[ SPD_K_CTEXT, SPD_K_CBTN, SPD_K_CSLIDER, SPD_K_CHI ]; }
-static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ)", @"Màu nút điều khiển", @"Màu thanh kéo", @"Màu lời đang hát" ]; }
+static NSArray *ColorKeys(void) {
+    return @[ SPD_K_CTEXT, SPD_K_CARTIST, SPD_K_CTIME, SPD_K_CLYR, SPD_K_CHI, SPD_K_CBTN, SPD_K_CSLIDER, SPD_K_CRING ];
+}
+static NSArray *ColorNames(void) {
+    return @[ @"Tên bài hát", @"Tên nghệ sĩ", @"Thời gian & chữ nhỏ", @"Lời bài hát (dòng thường)", @"Lời đang hát (nổi bật)",
+              @"Nút điều khiển & icon", @"Thanh kéo", @"Viền ảnh bìa tròn" ];
+}
+static NSArray *FontKeys(void) { return @[ SPD_K_FTITLE, SPD_K_FARTIST, SPD_K_FLYR, SPD_K_FSMALL ]; }
+static NSArray *FontNames(void) { return @[ @"Phông tên bài", @"Phông tên nghệ sĩ", @"Phông lời bài hát", @"Phông chữ nhỏ (thời gian, nút)" ]; }
 
 @interface SPDSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
@@ -138,28 +167,37 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
     NSString *_msg;
 }
 
++ (void)presentFromViewController:(UIViewController *)top {
+    if (!top) return;
+    SPDNavController *n = [[SPDNavController alloc] initWithRootViewController:[SPDSettingsViewController new]];
+    n.modalPresentationStyle = UIModalPresentationFullScreen;
+    [top presentViewController:n animated:YES completion:nil];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return SecCount; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     switch (s) {
         case SecLyr: return 4;
         case SecUI: return 9;
-        case SecColor: return 4;
+        case SecColor: return (NSInteger)ColorKeys().count;
+        case SecFont: return 6;
         case SecTheme: return [SPDTheme names].count;
-        case SecBG: return 4;
+        case SecBG: return 5;
         case SecTools: return 4;
         default: return 1;
     }
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"MÀU SẮC (CHỮ · NÚT · THANH KÉO)", @"BẢNG MÀU NỀN", @"NỀN TÙY CHỆNH (ẢNH / VIDEO)", @"CÔNG CỤ", @"CHẨN ĐOÁN" ][s];
+    return @[ @"LỜI BÀI HÁT", @"GIAO DIỆN", @"MÀU SẮC (MỌI THỨ)", @"PHÔNG CHỮ", @"BẢNG MÀU NỀN", @"NỀN TÙY CHỈNH (ẢNH / VIDEO)", @"CÔNG CỤ", @"CHẨN ĐOÁN" ][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     switch (s) {
         case SecLyr: return @"Từng câu: chỉ hiện câu hiện tại. Tích lũy: câu đã hát hiện dần và giữ sáng. Danh sách: toàn bộ lời (Desktop: dòng càng xa càng mờ). Từng chữ: như tích lũy nhưng chữ hiện dần theo nhịp hát. Nguồn lời: LRCLIB, dự phòng Netease.";
-        case SecUI: return @"Classic: bố cục gọn, có ±15s. Desktop: kiểu Spotify desktop / Full App Display — nền mờ theo ảnh bìa, ảnh + nút bên trái, lời cỡ lớn giữa màn hình. Tự động: iPad dùng Desktop, máy khác dùng Classic. Ảnh bìa tròn có viền trắng, có thể xoay khi phát. Mini lyrics nổi ở lớp hệ thống (SpringBoard), xem được cả khi thoát Spotify; \"Ngoài Spotify\" = tự ẩn khi Spotify đang mở.";
-        case SecColor: return @"Áp dụng cho cả Classic và Desktop. \"Tự động\" = màu trắng mặc định.";
-        case SecTheme: return [NSString stringWithFormat:@"Bảng màu chỉnh nền (khi không dùng nền ảnh/video và không phải nền mờ Desktop). Tùy chỉnh: tạo Documents/%@-theme.ini với top=, bottom=, blob1=, blob2=, blob3=, accent= (mã hex).", SPD_NAME];
-        case SecBG: return [NSString stringWithFormat:@"Áp dụng cho cả hai giao diện. Video tự lặp và bị loại bỏ hoàn toàn âm thanh; nên dùng video ≤720p cho máy yếu. Hoặc chép file vào Documents/%@-bg.jpg | png | mp4 | mov bằng Filza.", SPD_NAME];
+        case SecUI: return @"Classic: bố cục gọn, có ±15s. Desktop: kiểu Spotify desktop / Full App Display — nền mờ theo ảnh bìa, ảnh + nút bên trái, lời cỡ lớn bên phải. Tự động: iPad dùng Desktop, máy khác dùng Classic. Ảnh bìa tròn có viền, có thể xoay khi phát. Mini lyrics nổi ở lớp hệ thống (SpringBoard), xem được cả khi thoát Spotify; \"Ngoài Spotify\" = tự ẩn khi Spotify đang mở.";
+        case SecColor: return @"Áp dụng cho cả Classic và Desktop. \"Tự động\" = mặc định của tweak.";
+        case SecFont: return @"Chọn phông có trong máy cho từng phần. Cỡ chữ \"Tự động\" = mặc định theo giao diện. Cỡ chữ lời chỉnh ở mục LỜI BÀI HÁT.";
+        case SecTheme: return @"Chọn bảng màu khác \"Tự động\" sẽ thay nền mờ theo ảnh bìa (kể cả Desktop). Không áp dụng khi đang dùng nền ảnh/video. Tùy chỉnh: tạo Documents/Spitide-theme.ini với top=, bottom=, blob1=, blob2=, blob3=, accent= (mã hex).";
+        case SecBG: return [NSString stringWithFormat:@"Nền nằm DƯỚI mọi thứ: bật \"Áp dụng cho toàn app\" thì các màn hình Spotify tự trong suốt để thấy nền (tắt nền xong hãy thoát/mở lại Spotify). Video tự lặp và bị loại bỏ hoàn toàn âm thanh; nên dùng video ≤720p cho máy yếu. Hoặc chép file vào Documents/%@-bg.jpg | png | mp4 | mov bằng Filza.", SPD_NAME];
         case SecTools: return @"Thùng rác: nút Rác trong trình phát để bỏ qua bài; giữ lâu để chặn cả nghệ sĩ. Loop A–B: hiện hai nút A, B trên trình phát để lặp một đoạn (tắt mặc định để đỡ chiếm chỗ).";
         default: return [NSString stringWithFormat:@"Ghi ra Documents/%@-dump.txt (Filza → dữ liệu app Spotify) để gửi cho dev. %@ là dự án độc lập, không liên kết với Spotify AB.", SPD_NAME, SPD_NAME];
     }
@@ -202,7 +240,7 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
                 c.textLabel.text = @"Chế độ";
                 c.accessoryView = [self seg:@[ @"Từng câu", @"Tích lũy", @"Danh sách", @"Từng chữ" ] sel:[SPDPrefs mode] width:MIN(360, tw - 140) action:@selector(segMode:)];
             } else if (ip.row == 1) {
-                c.textLabel.text = @"Cỡ chữ";
+                c.textLabel.text = @"Cỡ chữ lời";
                 c.detailTextLabel.text = [NSString stringWithFormat:@"%d pt", (int)[SPDPrefs fontSize]];
                 c.accessoryView = [self stepper:20 max:52 step:2 value:[SPDPrefs fontSize] sel:@selector(stepFont:)];
             } else if (ip.row == 2) {
@@ -234,6 +272,22 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
             c.selectionStyle = UITableViewCellSelectionStyleGray;
             break;
         }
+        case SecFont:
+            if (ip.row < 4) {
+                NSString *fam = [SPDPrefs stringForKey:FontKeys()[ip.row]];
+                c.textLabel.text = FontNames()[ip.row];
+                c.detailTextLabel.text = fam.length ? fam : @"Hệ thống";
+                c.selectionStyle = UITableViewCellSelectionStyleGray;
+                c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            } else {
+                NSInteger v = [SPDPrefs intForKey:ip.row == 4 ? SPD_K_TSIZE : SPD_K_ASIZE];
+                c.textLabel.text = ip.row == 4 ? @"Cỡ chữ tên bài" : @"Cỡ chữ nghệ sĩ";
+                c.detailTextLabel.text = v > 0 ? [NSString stringWithFormat:@"%d pt", (int)v] : @"Tự động";
+                UIStepper *st = [self stepper:0 max:64 step:2 value:v sel:@selector(stepSize:)];
+                st.tag = ip.row;
+                c.accessoryView = st;
+            }
+            break;
         case SecTheme:
             c.textLabel.text = [SPDTheme names][ip.row];
             c.selectionStyle = UITableViewCellSelectionStyleGray;
@@ -252,10 +306,13 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
             } else if (ip.row == 2) {
                 c.selectionStyle = UITableViewCellSelectionStyleGray;
                 c.textLabel.text = @"Xoá nền";
-            } else {
+            } else if (ip.row == 3) {
                 c.textLabel.text = @"Độ tối nền";
                 c.detailTextLabel.text = [NSString stringWithFormat:@"%d%%", (int)[SPDPrefs intForKey:SPD_K_BGDIM]];
                 c.accessoryView = [self stepper:0 max:80 step:10 value:[SPDPrefs intForKey:SPD_K_BGDIM] sel:@selector(stepDim:)];
+            } else {
+                c.textLabel.text = @"Áp dụng cho toàn app";
+                c.accessoryView = [self sw:SPD_K_BGALL tag:tag];
             }
             break;
         case SecTools:
@@ -290,6 +347,11 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
         SPDColorViewController *vc = [SPDColorViewController new];
         vc.key = ColorKeys()[ip.row];
         vc.heading = ColorNames()[ip.row];
+        [self.navigationController pushViewController:vc animated:YES];
+    } else if (ip.section == SecFont && ip.row < 4) {
+        SPDFontViewController *vc = [SPDFontViewController new];
+        vc.key = FontKeys()[ip.row];
+        vc.heading = FontNames()[ip.row];
         [self.navigationController pushViewController:vc animated:YES];
     } else if (ip.section == SecTheme) {
         [SPDPrefs setInt:ip.row forKey:SPD_K_SCHEME];
@@ -369,6 +431,14 @@ static NSArray *ColorNames(void) { return @[ @"Màu chữ (tên bài, nghệ sĩ
     [SPDPrefs setInt:(NSInteger)s.value forKey:SPD_K_BGDIM];
     [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:SecBG]].detailTextLabel.text = [NSString stringWithFormat:@"%d%%", (int)s.value];
 }
+- (void)stepSize:(UIStepper *)s {
+    NSString *k = s.tag == 4 ? SPD_K_TSIZE : SPD_K_ASIZE;
+    NSInteger old = [SPDPrefs intForKey:k], v = (NSInteger)s.value;
+    if (v > 0 && v < 16) v = old == 0 ? 16 : 0;
+    s.value = v;
+    [SPDPrefs setInt:v forKey:k];
+    [self.table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:s.tag inSection:SecFont]].detailTextLabel.text = v > 0 ? [NSString stringWithFormat:@"%d pt", (int)v] : @"Tự động";
+}
 - (void)swChanged:(UISwitch *)s {
     NSString *k = KeyForTag(s.tag);
     if (k) [SPDPrefs setBool:s.on forKey:k];
@@ -392,7 +462,7 @@ static NSArray *Presets(void) {
 - (NSString *)pageTitleText { return self.heading ?: @"Màu"; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 1 ? (NSInteger)Presets().count : 1; }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"MẶC ĐỊNH", @"MÀU CÓ SẵN", @"TỰ NHẬP" ][s]; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"MẶC ĐỊNH", @"MÀU CÓ SẴN", @"TỰ NHẬP" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return s == 2 ? @"Nhập 6 ký tự hex, ví dụ FF8800." : nil;
 }
@@ -402,7 +472,7 @@ static NSArray *Presets(void) {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     c.selectionStyle = UITableViewCellSelectionStyleGray;
     if (ip.section == 0) {
-        c.textLabel.text = [(cur < 0 ? @"✓ " : @"") stringByAppendingString:@"Tự động (trắng)"];
+        c.textLabel.text = [(cur < 0 ? @"✓ " : @"") stringByAppendingString:@"Tự động (mặc định)"];
         c.accessoryView = Swatch([UIColor whiteColor]);
     } else if (ip.section == 1) {
         NSArray *p = Presets()[ip.row];
