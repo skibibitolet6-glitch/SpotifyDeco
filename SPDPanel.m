@@ -10,11 +10,21 @@
 
 #define SPD_GREEN [UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]
 
-// Desktop: chu dam, to; Classic: chu thuong nho hon
-static UIFont *SPDRowFont(void) {
+// Khai bao them (cai dat trong SPDOverlay.m): nen tuy chinh nam duoi toan bo app
+@interface SPDOverlay (SPDBG)
++ (BOOL)bgEnabled;
+@end
+
+// Desktop: chu dam, to; Classic: chu thuong nho hon. Phong theo cai dat (cache, lam moi khi doi cai dat)
+static UIFont *sRowFont;
+static void SPDRefreshRowFont(void) {
     CGFloat s = [SPDPrefs fontSize];
-    if ([SPDPrefs uiStyle] == 1) return [UIFont boldSystemFontOfSize:MAX(18, round(s * 0.9))];
-    return [UIFont systemFontOfSize:MAX(16, round(s * 0.7))];
+    if ([SPDPrefs uiStyle] == 1) sRowFont = [SPDPrefs fontForKey:SPD_K_FLYR size:MAX(18, round(s * 0.9)) bold:YES];
+    else sRowFont = [SPDPrefs fontForKey:SPD_K_FLYR size:MAX(16, round(s * 0.7)) bold:NO];
+}
+static UIFont *SPDRowFont(void) {
+    if (!sRowFont) SPDRefreshRowFont();
+    return sRowFont;
 }
 
 #pragma mark - Helpers
@@ -76,8 +86,8 @@ static UIColor *SPDContrast(UIColor *c) {
     return (0.299 * r + 0.587 * g + 0.114 * b) > 0.6 ? [UIColor blackColor] : [UIColor whiteColor];
 }
 
-// Anh bia bo goc (hoac tron + vien trang)
-static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r, BOOL ring) {
+// Anh bia bo goc (hoac tron + vien mau tuy chon)
+static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r, BOOL ring, UIColor *ringColor) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
     CGContextRef cg = UIGraphicsGetCurrentContext();
     CGContextSaveGState(cg);
@@ -95,7 +105,7 @@ static UIImage *SPDRound(UIImage *img, CGFloat side, CGFloat r, BOOL ring) {
     if (ring) {
         UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(CGRectMake(0, 0, side, side), 2, 2) cornerRadius:MAX(0, r - 2)];
         p.lineWidth = 4;
-        [[UIColor colorWithWhite:1 alpha:.9] setStroke];
+        [(ringColor ?: [UIColor colorWithWhite:1 alpha:.9]) setStroke];
         [p stroke];
     }
     UIImage *o = UIGraphicsGetImageFromCurrentImageContext();
@@ -229,7 +239,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     CAGradientLayer *_bg;
     CALayer *_artBg, *_artDim;
     NSArray *_blobs;
-    SPDBackground *_bgMedia;
     UIImageView *_art;
     UILabel *_title, *_artist, *_cur, *_tot, *_status, *_big, *_nextL, *_toast;
     UIView *_bigBox, *_mkA, *_mkB;
@@ -243,7 +252,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     NSTimer *_timer;
     NSString *_loadKey;
     UIImage *_shownArt, *_ambientSrc, *_blurSrc, *_icoPlay, *_icoPause;
-    UIColor *_accent, *_cText, *_cBtn, *_cSlider, *_cHi;
+    UIColor *_accent, *_cText, *_cBtn, *_cSlider, *_cHi, *_cLyr, *_cRing;
     CGFloat _artSide, _hW, _lastW, _lastH;
     NSTimeInterval _curT;
     NSMutableDictionary *_heights;
@@ -317,9 +326,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         [bl addObject:b];
     }
     _blobs = bl;
-    // Nen tuy chinh (anh/video) nam tren cac lop mau, duoi toan bo noi dung
-    _bgMedia = [[SPDBackground alloc] initWithHost:self.layer above:prev];
-    [_bgMedia reload];
+    // Nen tuy chinh (anh/video) do SPDOverlay dat duoi toan bo window; khi bat, panel trong suot
 
     _heights = [NSMutableDictionary new];
     _idx = -1; _lastSec = -1; _dirty = YES;
@@ -332,6 +339,8 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _art.layer.shadowOffset = CGSizeMake(0, 12);
     [self addSubview:_art];
     _title = [self lab:24 bold:YES alpha:1];
+    _title.adjustsFontSizeToFitWidth = YES;
+    _title.minimumScaleFactor = 0.6;
     _artist = [self lab:17 bold:NO alpha:.7];
     _cur = [self lab:12 bold:NO alpha:.6];
     _tot = [self lab:12 bold:NO alpha:.6];
@@ -380,13 +389,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _big = [UILabel new];
     _big.numberOfLines = 0;
     _big.textAlignment = NSTextAlignmentCenter;
-    _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
+    _big.font = [SPDPrefs fontForKey:SPD_K_FLYR size:[SPDPrefs fontSize] bold:YES];
     _big.backgroundColor = [UIColor clearColor];
     [_bigBox addSubview:_big];
     _nextL = [UILabel new];
     _nextL.numberOfLines = 0;
     _nextL.textAlignment = NSTextAlignmentCenter;
-    _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
+    _nextL.font = [SPDPrefs fontForKey:SPD_K_FLYR size:round([SPDPrefs fontSize] * 0.6) bold:NO];
     _nextL.backgroundColor = [UIColor clearColor];
     [_bigBox addSubview:_nextL];
 
@@ -409,12 +418,13 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     [self addSubview:_toast];
 
     _desktop = ([SPDPrefs uiStyle] == 1);
-    [self applyColors];
+    [self applyStyle];
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(onTrack) name:SPDTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(onState) name:SPDStateChangedNotification object:nil];
     [nc addObserver:self selector:@selector(onPrefs) name:SPDPrefsChangedNotification object:nil];
+    [nc addObserver:self selector:@selector(onBgChanged) name:@"SPDBackgroundChanged" object:nil];
     [nc addObserver:self selector:@selector(updateMarkers) name:SPDToolsChangedNotification object:nil];
     [nc addObserver:self selector:@selector(syncTimer) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(syncTimer) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -423,11 +433,19 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 
 #pragma mark Style & colours (dung chung cho Classic va Desktop)
 
-// Phong chu + hinh dang nut theo giao dien (Desktop tren man hinh rong)
+// Phong chu + hinh dang nut theo giao dien (Desktop tren man hinh rong) va cai dat phong
 - (void)applyStyle {
     BOOL d = _dsk;
-    _title.font = [UIFont boldSystemFontOfSize:d ? 34 : 24];
-    _artist.font = [UIFont systemFontOfSize:d ? 24 : 17];
+    SPDRefreshRowFont();
+    CGFloat ts = [SPDPrefs intForKey:SPD_K_TSIZE], as = [SPDPrefs intForKey:SPD_K_ASIZE];
+    _title.font = [SPDPrefs fontForKey:SPD_K_FTITLE size:ts > 0 ? ts : (d ? 34 : 24) bold:YES];
+    _artist.font = [SPDPrefs fontForKey:SPD_K_FARTIST size:as > 0 ? as : (d ? 24 : 17) bold:NO];
+    BOOL customSmall = [SPDPrefs stringForKey:SPD_K_FSMALL].length > 0;
+    _cur.font = customSmall ? [SPDPrefs fontForKey:SPD_K_FSMALL size:12 bold:NO] : [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
+    _tot.font = _cur.font;
+    _status.font = [SPDPrefs fontForKey:SPD_K_FSMALL size:16 bold:NO];
+    for (UIButton *b in @[ _back, _fwd, _mode ]) b.titleLabel.font = [SPDPrefs fontForKey:SPD_K_FSMALL size:14 bold:YES];
+    for (UIButton *b in @[ _tTrash, _tMark, _tA, _tB ]) b.titleLabel.font = [SPDPrefs fontForKey:SPD_K_FSMALL size:13 bold:YES];
     _back.hidden = _fwd.hidden = d;
     _play.layer.cornerRadius = d ? 0 : 32;
     [self applyColors];
@@ -439,12 +457,16 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _cBtn = [SPDPrefs colorForKey:SPD_K_CBTN fallback:w];
     _cSlider = [SPDPrefs colorForKey:SPD_K_CSLIDER fallback:w];
     _cHi = [SPDPrefs colorForKey:SPD_K_CHI fallback:w];
+    _cLyr = [SPDPrefs colorForKey:SPD_K_CLYR fallback:_cText];
+    _cRing = [SPDPrefs colorForKey:SPD_K_CRING fallback:[UIColor colorWithWhite:1 alpha:.9]];
+    UIColor *cArtist = [SPDPrefs colorForKey:SPD_K_CARTIST fallback:nil];
+    UIColor *cTime = [SPDPrefs colorForKey:SPD_K_CTIME fallback:nil];
 
     _title.textColor = _cText;
-    _artist.textColor = [_cText colorWithAlphaComponent:.7];
-    _cur.textColor = _tot.textColor = [_cText colorWithAlphaComponent:.6];
-    _status.textColor = [_cText colorWithAlphaComponent:.5];
-    _nextL.textColor = [_cText colorWithAlphaComponent:.35];
+    _artist.textColor = cArtist ?: [_cText colorWithAlphaComponent:.7];
+    _cur.textColor = _tot.textColor = cTime ?: [_cText colorWithAlphaComponent:.6];
+    _status.textColor = [(cTime ?: _cText) colorWithAlphaComponent:.6];
+    _nextL.textColor = [_cLyr colorWithAlphaComponent:.35];
     _big.textColor = _cHi;
 
     UIColor *bt = [_cBtn colorWithAlphaComponent:.85];
@@ -461,12 +483,21 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     [self updateMarkers];
 }
 
-// Nen: nen tuy chinh > nen mo theo anh bia (Desktop) > mau/bang mau + dom sang
+// Nen: nen tuy chinh (duoi toan bo window) > nen mo theo anh bia (Desktop, khi bang mau = Tu dong) > mau/bang mau + dom sang
 - (void)updateBackdrop {
-    BOOL media = _bgMedia.enabled;
-    BOOL art = _desktop && [SPDPrefs boolForKey:SPD_K_ARTBG] && !media && _artBg.contents != nil;
+    BOOL media = [SPDOverlay bgEnabled];
+    BOOL scheme = [SPDTheme schemeForIndex:[SPDPrefs intForKey:SPD_K_SCHEME]] != nil;
+    BOOL art = _desktop && [SPDPrefs boolForKey:SPD_K_ARTBG] && !media && !scheme && _artBg.contents != nil;
     _artBg.hidden = _artDim.hidden = !art;
+    _bg.hidden = media;
     for (CALayer *b in _blobs) b.hidden = media || art;
+    self.backgroundColor = media ? [UIColor clearColor] : [UIColor blackColor];
+}
+
+- (void)onBgChanged {
+    [self updateBackdrop];
+    [self updateMotion];
+    [self setNeedsLayout];
 }
 
 - (void)updateSpin {
@@ -512,7 +543,6 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _bg.frame = self.bounds;
     _artBg.frame = self.bounds;
     _artDim.frame = self.bounds;
-    [_bgMedia setFrame:self.bounds];
     CGFloat S = MAX(W, H) * 1.15;
     CGPoint ps[3] = { CGPointMake(W * .12, H * .12), CGPointMake(W * .92, H * .38), CGPointMake(W * .5, H * 1.0) };
     for (int i = 0; i < 3; i++) {
@@ -527,6 +557,9 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     _title.textAlignment = al; _artist.textAlignment = al;
 
     CGFloat gap1 = dsk ? 20 : (compact ? 12 : 14), th = dsk ? 44 : (compact ? 28 : 30), ah = dsk ? 32 : (compact ? 20 : 22);
+    CGFloat tsz = [SPDPrefs intForKey:SPD_K_TSIZE], asz = [SPDPrefs intForKey:SPD_K_ASIZE];
+    if (tsz > 0) th = ceil(tsz * 1.3);
+    if (asz > 0) ah = ceil(asz * 1.3);
     CGFloat gap2 = dsk ? 20 : (compact ? 10 : 14), tgp = compact ? 2 : 6, ctl = dsk ? 64 : 72;
     CGFloat fixedH = gap1 + th + ah + gap2 + 28 + 16 + tgp + ctl;
 
@@ -607,7 +640,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
         [self applyMode];
         [self onState];
     }
-    [_bgMedia setActive:a];
+    [self updateBackdrop];
     [self updateMotion];
     [self updateSpin];
     [self syncTimer];
@@ -615,7 +648,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 
 // Nen chuyen dong nhe: 3 blob mau troi cham (chi chay khi panel dang hien va dang hien dom sang)
 - (void)updateMotion {
-    BOOL on = _active && !_bgMedia.enabled && !(_desktop && !_artBg.hidden) && [SPDPrefs boolForKey:SPD_K_MOTION];
+    BOOL on = _active && ![SPDOverlay bgEnabled] && !(_desktop && !_artBg.hidden) && [SPDPrefs boolForKey:SPD_K_MOTION];
     CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
     NSArray *dur = @[ @17, @23, @29 ];
     for (int i = 0; i < 3; i++) {
@@ -673,7 +706,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
     if (side <= 0) return;
     _shownArt = a;
     BOOL rnd = [SPDPrefs boolForKey:SPD_K_ROUND];
-    _art.image = SPDRound(a, side, rnd ? side / 2 : 12, rnd);
+    _art.image = SPDRound(a, side, rnd ? side / 2 : 12, rnd, _cRing);
     if (a != _blurSrc) {
         _blurSrc = a;
         UIImage *b = SPDBlurSmall(a);
@@ -713,11 +746,9 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 
 - (void)onPrefs {
     _desktop = ([SPDPrefs uiStyle] == 1);
-    _big.font = [UIFont boldSystemFontOfSize:[SPDPrefs fontSize]];
-    _nextL.font = [UIFont systemFontOfSize:round([SPDPrefs fontSize] * 0.6)];
+    _big.font = [SPDPrefs fontForKey:SPD_K_FLYR size:[SPDPrefs fontSize] bold:YES];
+    _nextL.font = [SPDPrefs fontForKey:SPD_K_FLYR size:round([SPDPrefs fontSize] * 0.6) bold:NO];
     [_heights removeAllObjects];
-    [_bgMedia reload];
-    [_bgMedia setActive:_active];
     if (![SPDPrefs boolForKey:SPD_K_LOOP] && ([SPDTools loopA] >= 0 || [SPDTools loopB] >= 0)) [SPDTools clearLoop];
     [self applyStyle];
     [self applyAmbient:[SPDMedia shared].artwork force:YES];
@@ -926,7 +957,7 @@ static NSArray *SPDBlobColors(UIColor *c, CGFloat alpha) {
 }
 
 - (UIColor *)colorForRow:(NSInteger)r {
-    UIColor *txt = _cText ?: [UIColor whiteColor], *hi = _cHi ?: [UIColor whiteColor];
+    UIColor *txt = _cLyr ?: (_cText ?: [UIColor whiteColor]), *hi = _cHi ?: [UIColor whiteColor];
     SPDLyricMode m = [self effMode];
     if (!_synced) return [txt colorWithAlphaComponent:.85];
     if (r == _idx) return hi;
