@@ -68,6 +68,7 @@ static UIImage *Down(UIImage *i, CGFloat maxSide) {
     return ok;
 }
 
+// below == nil: chen lop nen xuong DAY cua host (dung cho window, nam duoi toan bo app)
 - (instancetype)initWithHost:(CALayer *)host above:(CALayer *)below {
     if ((self = [super init])) {
         _host = host; _below = below;
@@ -141,7 +142,8 @@ static UIImage *Down(UIImage *i, CGFloat maxSide) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     layer.frame = _frame;
-    [_host insertSublayer:layer above:_below];
+    if (_below) [_host insertSublayer:layer above:_below];
+    else [_host insertSublayer:layer atIndex:0];
     _media = layer;
     _dim.frame = _frame;
     _dim.opacity = MAX(0, MIN(80, [SPDPrefs intForKey:SPD_K_BGDIM])) / 100.0;
@@ -151,12 +153,17 @@ static UIImage *Down(UIImage *i, CGFloat maxSide) {
 }
 
 - (void)setFrame:(CGRect)f {
+    if (CGRectEqualToRect(f, _frame)) return;
     _frame = f;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     _media.frame = f;
     _dim.frame = f;
+    [CATransaction commit];
 }
 
 - (void)setActive:(BOOL)a {
+    if (_active == a) return;
     _active = a;
     if (a) [_player play]; else [_player pause];
 }
