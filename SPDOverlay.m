@@ -5,6 +5,7 @@
 #import "SPDPrefs.h"
 #import "SPDDump.h"
 #import "SPDSettings.h"
+#import "SPDBackground.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
@@ -92,15 +93,51 @@ static UILabel *SPDFirstLabel(UIView *v) {
     return nil;
 }
 
+// ---- Nen tuy chinh duoi toan bo app: lam cac view nen toi cua Spotify trong suot ----
+static BOOL SPDDarkSolid(UIColor *c) {
+    if (!c) return NO;
+    CGColorRef cg = c.CGColor;
+    CGColorSpaceRef sp = CGColorGetColorSpace(cg);
+    if (!sp || CGColorSpaceGetModel(sp) == kCGColorSpaceModelPattern) return NO;
+    if (CGColorGetAlpha(cg) < 0.5) return NO;
+    size_t n = CGColorGetNumberOfComponents(cg);
+    const CGFloat *p = CGColorGetComponents(cg);
+    CGFloat lum = n >= 3 ? 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2] : p[0];
+    return lum < 0.3;
+}
+
+static void SPDClear(UIView *v, int depth) {
+    if (depth > 60 || v.tag == kRowTag) return;
+    if ([NSStringFromClass([v class]) hasPrefix:@"SPD"]) return;                         // panel cua tweak
+    if ([NSStringFromClass([v.nextResponder class]) hasPrefix:@"SPD"]) return;           // trang cai dat cua tweak
+    if ([v isKindOfClass:[UINavigationBar class]] || [v isKindOfClass:[UITabBar class]] || [v isKindOfClass:[UIToolbar class]]) {
+        UIView *bar = v;
+        if ([bar isKindOfClass:[UINavigationBar class]]) {
+            [(UINavigationBar *)bar setBackgroundImage:[UIImage new] forBarMetrics:UIBarMetricsDefault];
+            ((UINavigationBar *)bar).shadowImage = [UIImage new];
+        } else if ([bar isKindOfClass:[UITabBar class]]) {
+            ((UITabBar *)bar).backgroundImage = [UIImage new];
+            ((UITabBar *)bar).shadowImage = [UIImage new];
+        } else {
+            [(UIToolbar *)bar setBackgroundImage:[UIImage new] forToolbarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
+        }
+    }
+    BOOL skip = [v isKindOfClass:[UIImageView class]] || [v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIControl class]];
+    if (!skip && SPDDarkSolid(v.backgroundColor)) v.backgroundColor = [UIColor clearColor];
+    for (UIView *s in v.subviews) SPDClear(s, depth + 1);
+}
+
 #pragma mark - Manager
 
 static SPDPanel *sPanel;
 static UIButton *sHandle;
 static NSHashTable *sPlayers;                 // container VC dang hien
 static __weak UIViewController *sCarousel;    // carousel anh bia cua Spotify
-static BOOL sAuto, sDumped;
+static BOOL sAuto, sDumped, sRootHid;
 static NSMapTable *sSeen;                     // anh -> cac bai da thay (phat hien placeholder)
 static NSHashTable *sBlack;                   // anh placeholder
+static SPDBackground *sGBG;                   // nen tuy chinh nam duoi toan bo window
+static NSString *sGSig;
 
 @implementation SPDOverlay
 
@@ -130,10 +167,50 @@ static NSHashTable *sBlack;                   // anh placeholder
 
 + (UIViewController *)currentPlayer { return sPlayers.allObjects.firstObject; }
 + (BOOL)panelVisible { return sPanel.superview != nil; }
++ (BOOL)bgEnabled { return sGBG.enabled; }
+
+#pragma mark Background under the whole app
+
++ (void)syncBackground:(UIWindow *)w {
+    BOOL want = [SPDPrefs boolForKey:SPD_K_BG] && [SPDBackground path] != nil;
+    if (!sGBG) {
+        if (!want) return;
+        sGBG = [[SPDBackground alloc] initWithHost:w.layer above:nil];
+        sGSig = nil;
+    }
+    NSString *sig = [NSString stringWithFormat:@"%d|%ld|%ld", want, (long)[SPDPrefs intForKey:SPD_K_BGVER], (long)[SPDPrefs intForKey:SPD_K_BGDIM]];
+    [sGBG setFrame:w.bounds];
+    if (![sig isEqualToString:sGSig]) {
+        sGSig = sig;
+        [sGBG setFrame:w.bounds];
+        [sGBG reload];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"SPDBackgroundChanged" object:nil];
+    }
+    [sGBG setActive:sGBG.enabled];
+
+    if (sGBG.enabled && [SPDPrefs boolForKey:SPD_K_BGALL]) {
+        static CFTimeInterval last;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - last > 0.6) {
+            last = now;
+            for (UIView *s in w.subviews) SPDClear(s, 0);
+        }
+    }
+}
+
+// Khi panel hien tren nen tuy chinh: an root view cua Spotify de khong lo giao dien Spotify (da trong suot) xuyen qua
++ (void)setRootHidden:(BOOL)h {
+    UIView *rv = [self hostWindow].rootViewController.view;
+    if (!rv) return;
+    if (h && [self bgEnabled]) { rv.hidden = YES; sRootHid = YES; }
+    else if (sRootHid) { rv.hidden = NO; sRootHid = NO; }
+}
 
 + (void)ensure {
     UIWindow *w = [self hostWindow];
     if (!w) return;
+    [self syncBackground:w];
+    if (sRootHid && !sPanel.superview) [self setRootHidden:NO];
     BOOL moved = NO;
     if ([SPDPrefs boolForKey:SPD_K_HANDLE]) {
         if (!sHandle) {
@@ -185,6 +262,8 @@ static NSHashTable *sBlack;                   // anh placeholder
     if (!w) return;
     if (!sPanel) sPanel = [[SPDPanel alloc] initWithFrame:w.bounds];
     [self setPlayersAlpha:0];
+    [self syncBackground:w];
+    [self setRootHidden:YES];
     if (sPanel.superview) {
         [sPanel.layer removeAllAnimations];
         sPanel.alpha = 1;
@@ -201,6 +280,7 @@ static NSHashTable *sBlack;                   // anh placeholder
 
 + (void)hideAnimated:(BOOL)anim restore:(BOOL)restore {
     if (restore) [self setPlayersAlpha:1];
+    [self setRootHidden:NO];
     if (!sPanel.superview) return;
     void (^done)(void) = ^{ [sPanel removeFromSuperview]; [sPanel setActive:NO]; };
     if (anim) {
@@ -274,6 +354,7 @@ static NSHashTable *sBlack;                   // anh placeholder
     UIViewController *vc = sPlayers.allObjects.firstObject;
     if (!vc) { sAuto = NO; [self hideAnimated:YES restore:YES]; return; }
     sAuto = YES;
+    [self setRootHidden:NO];
     if (![self triggerBack:vc]) [self dismissFallback:vc];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if ([sPlayers containsObject:vc] && vc.isViewLoaded && vc.view.window) {
@@ -332,16 +413,15 @@ static NSHashTable *sBlack;                   // anh placeholder
 
 #pragma mark Spotify settings integration
 
-// Them 1 dong ten tweak y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
+// Mo trang cai dat Spitide dang modal toan man hinh voi thanh dieu huong rieng (nut quay lai + Xong),
+// nen doi tab / thao tac cua Spotify khong con lam trang bien mat.
 + (void)openSettings:(UIButton *)b {
-    UIResponder *r = b;
-    while (r && ![r isKindOfClass:[UIViewController class]]) r = [r nextResponder];
-    UIViewController *vc = (UIViewController *)r;
-    SPDSettingsViewController *s = [SPDSettingsViewController new];
-    if (vc.navigationController) [vc.navigationController pushViewController:s animated:YES];
-    else if (vc) [vc presentViewController:s animated:YES completion:nil];
+    UIViewController *top = [self hostWindow].rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    [SPDSettingsViewController presentFromViewController:top];
 }
 
+// Them 1 dong ten tweak y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
 + (void)injectSettings:(UIViewController *)vc attempt:(int)k {
     if (![NSStringFromClass([vc class]) isEqualToString:kSettingsRoot] || !vc.isViewLoaded) return;
     UITableView *tv = SPDFindTable(vc.view);
@@ -384,7 +464,11 @@ static NSHashTable *sBlack;                   // anh placeholder
     if (e == 2) {
         NSString *l = n.lowercaseString;
         if ([l rangeOfString:@"play"].location != NSNotFound || [l rangeOfString:@"setting"].location != NSNotFound) SPDLogClass(n);
-        if ([n isEqualToString:kSettingsRoot]) [self injectSettings:vc attempt:0];
+    }
+    // Spotify co the dung lai footer khi doi tab/quay lai: gan lai dong Spitide moi lan man hinh Settings hien
+    if ((e == 1 || e == 2) && [n isEqualToString:kSettingsRoot]) {
+        [self injectSettings:vc attempt:0];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self injectSettings:vc attempt:5]; });
     }
 
     if ([n isEqualToString:kCarouselClass]) {
