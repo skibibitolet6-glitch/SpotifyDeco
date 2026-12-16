@@ -14,6 +14,7 @@ static NSString *const kCarouselClass  = @"SPTNowPlayingCarouselAreaViewControll
 static NSString *const kNavBarClass    = @"SPTNowPlayingNavigationBarViewController";
 static NSString *const kSettingsRoot   = @"RootSettingsViewController";
 static const NSInteger kRowTag = 0x5DEC;
+static const CGFloat kDockW = 300;
 
 @interface SPDMedia (SPDUI)
 - (void)spd_setArtworkFromUI:(UIImage *)img;
@@ -108,24 +109,236 @@ static BOOL SPDDarkSolid(UIColor *c) {
 
 static void SPDClear(UIView *v, int depth) {
     if (depth > 60 || v.tag == kRowTag) return;
-    if ([NSStringFromClass([v class]) hasPrefix:@"SPD"]) return;                         // panel cua tweak
+    if ([NSStringFromClass([v class]) hasPrefix:@"SPD"]) return;                         // panel/dock cua tweak
     if ([NSStringFromClass([v.nextResponder class]) hasPrefix:@"SPD"]) return;           // trang cai dat cua tweak
-    if ([v isKindOfClass:[UINavigationBar class]] || [v isKindOfClass:[UITabBar class]] || [v isKindOfClass:[UIToolbar class]]) {
-        UIView *bar = v;
-        if ([bar isKindOfClass:[UINavigationBar class]]) {
-            [(UINavigationBar *)bar setBackgroundImage:[UIImage new] forBarMetrics:UIBarMetricsDefault];
-            ((UINavigationBar *)bar).shadowImage = [UIImage new];
-        } else if ([bar isKindOfClass:[UITabBar class]]) {
-            ((UITabBar *)bar).backgroundImage = [UIImage new];
-            ((UITabBar *)bar).shadowImage = [UIImage new];
-        } else {
-            [(UIToolbar *)bar setBackgroundImage:[UIImage new] forToolbarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
-        }
+    if ([v isKindOfClass:[UINavigationBar class]]) {
+        [(UINavigationBar *)v setBackgroundImage:[UIImage new] forBarMetrics:UIBarMetricsDefault];
+        ((UINavigationBar *)v).shadowImage = [UIImage new];
+    } else if ([v isKindOfClass:[UITabBar class]]) {
+        ((UITabBar *)v).backgroundImage = [UIImage new];
+        ((UITabBar *)v).shadowImage = [UIImage new];
+    } else if ([v isKindOfClass:[UIToolbar class]]) {
+        [(UIToolbar *)v setBackgroundImage:[UIImage new] forToolbarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
     }
     BOOL skip = [v isKindOfClass:[UIImageView class]] || [v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIControl class]];
     if (!skip && SPDDarkSolid(v.backgroundColor)) v.backgroundColor = [UIColor clearColor];
     for (UIView *s in v.subviews) SPDClear(s, depth + 1);
 }
+
+#pragma mark - Dock (cot Now Playing ben phai, kieu Spotify desktop)
+
+static NSString *SPDDockFmt(NSTimeInterval t) {
+    int s = (int)MAX(t, 0);
+    return [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
+}
+
+static UIImage *SPDDockImg(UIImage *img, CGFloat side, CGFloat r, UIColor *ring) {
+    if (side < 2) return nil;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    CGContextRef cg = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(cg);
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side) cornerRadius:r] addClip];
+    if (img) {
+        CGSize z = img.size;
+        CGFloat sc = MAX(side / z.width, side / z.height);
+        CGFloat w = z.width * sc, h = z.height * sc;
+        [img drawInRect:CGRectMake((side - w) / 2, (side - h) / 2, w, h)];
+    } else {
+        [[UIColor colorWithWhite:.2 alpha:1] setFill];
+        UIRectFill(CGRectMake(0, 0, side, side));
+    }
+    CGContextRestoreGState(cg);
+    if (ring) {
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(CGRectMake(0, 0, side, side), 2, 2) cornerRadius:MAX(0, r - 2)];
+        p.lineWidth = 4;
+        [ring setStroke];
+        [p stroke];
+    }
+    UIImage *o = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return o;
+}
+
+// 0 play, 1 pause, 2 prev, 3 next
+static UIImage *SPDDockIcon(int kind, CGFloat s) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(s, s), NO, 0);
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    void (^tri)(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat ax, CGFloat ay, CGFloat bx, CGFloat by, CGFloat cx, CGFloat cy) {
+        [p moveToPoint:CGPointMake(s * ax, s * ay)];
+        [p addLineToPoint:CGPointMake(s * bx, s * by)];
+        [p addLineToPoint:CGPointMake(s * cx, s * cy)];
+        [p closePath];
+    };
+    if (kind == 0) tri(.30, .16, .30, .84, .84, .5);
+    else if (kind == 1) {
+        [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .24, s * .16, s * .17, s * .68)]];
+        [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .59, s * .16, s * .17, s * .68)]];
+    } else if (kind == 2) {
+        [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .15, s * .18, s * .1, s * .64)]];
+        tri(.85, .18, .85, .82, .3, .5);
+    } else {
+        [p appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(s * .75, s * .18, s * .1, s * .64)]];
+        tri(.15, .18, .15, .82, .7, .5);
+    }
+    [[UIColor whiteColor] setFill];
+    [p fill];
+    UIImage *i = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(d, d), NO, 0);
+    [c setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, d, d)] fill];
+    UIImage *i = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return i;
+}
+
+// Cot ben phai luon hien tren moi man hinh Spotify (Desktop, iPad ngang): anh tron + vien, ten bai, thanh tua, nut, anh bia lon
+@interface SPDDockView : UIView
+- (void)refresh;
+@end
+
+@implementation SPDDockView {
+    UIImageView *_ring, *_edge;
+    UIButton *_cover, *_prev, *_play, *_next;
+    UILabel *_title, *_artist, *_cur, *_tot, *_hint;
+    UISlider *_slider;
+    NSTimer *_timer;
+    UIImage *_shown;
+    CGFloat _ringSide, _coverSide;
+    BOOL _drag;
+}
+
+- (UILabel *)lab:(NSTextAlignment)al {
+    UILabel *l = [UILabel new];
+    l.textAlignment = al;
+    l.backgroundColor = [UIColor clearColor];
+    [self addSubview:l];
+    return l;
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if (!(self = [super initWithFrame:f])) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:.38];
+    self.autoresizingMask = UIViewAutoresizingNone;
+    _edge = [UIImageView new];
+    _edge.backgroundColor = [UIColor colorWithWhite:1 alpha:.12];
+    [self addSubview:_edge];
+    _ring = [UIImageView new];
+    [self addSubview:_ring];
+    _title = [self lab:NSTextAlignmentCenter];
+    _title.adjustsFontSizeToFitWidth = YES; _title.minimumScaleFactor = .6;
+    _artist = [self lab:NSTextAlignmentCenter];
+    _cur = [self lab:NSTextAlignmentLeft];
+    _tot = [self lab:NSTextAlignmentRight];
+    _hint = [self lab:NSTextAlignmentCenter];
+    _hint.text = @"Chạm ảnh để xem lời bài hát";
+    _slider = [UISlider new];
+    [_slider addTarget:self action:@selector(sDown) forControlEvents:UIControlEventTouchDown];
+    [_slider addTarget:self action:@selector(sChg) forControlEvents:UIControlEventValueChanged];
+    [_slider addTarget:self action:@selector(sUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [self addSubview:_slider];
+    _prev = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_prev setImage:SPDDockIcon(2, 28) forState:UIControlStateNormal];
+    [_prev addTarget:self action:@selector(onPrev) forControlEvents:UIControlEventTouchUpInside];
+    _play = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_play addTarget:self action:@selector(onPlay) forControlEvents:UIControlEventTouchUpInside];
+    _next = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_next setImage:SPDDockIcon(3, 28) forState:UIControlStateNormal];
+    [_next addTarget:self action:@selector(onNext) forControlEvents:UIControlEventTouchUpInside];
+    _cover = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_cover addTarget:[SPDOverlay class] action:@selector(userToggle) forControlEvents:UIControlEventTouchUpInside];
+    for (UIView *v in @[ _prev, _play, _next, _cover ]) [self addSubview:v];
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(refresh) name:SPDStateChangedNotification object:nil];
+    [nc addObserver:self selector:@selector(refresh) name:SPDTrackChangedNotification object:nil];
+    [nc addObserver:self selector:@selector(refresh) name:SPDPrefsChangedNotification object:nil];
+    return self;
+}
+
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; [_timer invalidate]; }
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_timer invalidate]; _timer = nil;
+    if (self.window) {
+        _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        _timer.tolerance = 0.2;
+        [self refresh];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height, m = 24, y = 40;
+    _edge.frame = CGRectMake(0, 0, 1, H);
+    CGFloat rs = MIN(170, W - 2 * m);
+    _ring.frame = CGRectMake((W - rs) / 2, y, rs, rs); y += rs + 14;
+    _title.frame = CGRectMake(m, y, W - 2 * m, 28); y += 28;
+    _artist.frame = CGRectMake(m, y, W - 2 * m, 20); y += 28;
+    _slider.frame = CGRectMake(m, y, W - 2 * m, 28); y += 28;
+    _cur.frame = CGRectMake(m, y, (W - 2 * m) / 2, 16);
+    _tot.frame = CGRectMake(W / 2, y, (W - 2 * m) / 2, 16); y += 22;
+    CGFloat bw = (W - 2 * m) / 3;
+    _prev.frame = CGRectMake(m, y, bw, 52);
+    _play.frame = CGRectMake(m + bw, y - 4, bw, 60);
+    _next.frame = CGRectMake(m + bw * 2, y, bw, 52); y += 66;
+    CGFloat cs = MAX(60, MIN(W - 2 * m, H - y - 44));
+    _cover.frame = CGRectMake((W - cs) / 2, y, cs, cs);
+    _hint.frame = CGRectMake(m, y + cs + 6, W - 2 * m, 16);
+    if (fabs(rs - _ringSide) > 1 || fabs(cs - _coverSide) > 1) { _ringSide = rs; _coverSide = cs; _shown = nil; [self refresh]; }
+}
+
+- (void)refresh {
+    if (!self.window) return;
+    SPDMedia *m = [SPDMedia shared];
+    UIColor *w = [UIColor whiteColor];
+    UIColor *cText = [SPDPrefs colorForKey:SPD_K_CTEXT fallback:w], *cBtn = [SPDPrefs colorForKey:SPD_K_CBTN fallback:w];
+    UIColor *cSl = [SPDPrefs colorForKey:SPD_K_CSLIDER fallback:w], *cRing = [SPDPrefs colorForKey:SPD_K_CRING fallback:[UIColor colorWithWhite:1 alpha:.9]];
+    UIColor *cArt = [SPDPrefs colorForKey:SPD_K_CARTIST fallback:nil], *cTime = [SPDPrefs colorForKey:SPD_K_CTIME fallback:nil];
+    _title.font = [SPDPrefs fontForKey:SPD_K_FTITLE size:20 bold:YES];
+    _artist.font = [SPDPrefs fontForKey:SPD_K_FARTIST size:14 bold:NO];
+    _cur.font = _tot.font = [SPDPrefs fontForKey:SPD_K_FSMALL size:11 bold:NO];
+    _hint.font = [SPDPrefs fontForKey:SPD_K_FSMALL size:11 bold:NO];
+    _title.textColor = cText;
+    _artist.textColor = cArt ?: [cText colorWithAlphaComponent:.7];
+    _cur.textColor = _tot.textColor = cTime ?: [cText colorWithAlphaComponent:.6];
+    _hint.textColor = [(cTime ?: cText) colorWithAlphaComponent:.4];
+    _prev.tintColor = _next.tintColor = _play.tintColor = cBtn;
+    _slider.minimumTrackTintColor = cSl;
+    _slider.maximumTrackTintColor = [cSl colorWithAlphaComponent:.25];
+    [_slider setThumbImage:SPDDockThumb(10, cSl) forState:UIControlStateNormal];
+    _title.text = m.title.length ? m.title : @"Spotify";
+    _artist.text = m.artist;
+    _tot.text = SPDDockFmt(m.duration);
+    _slider.maximumValue = MAX(m.duration, 1);
+    [_play setImage:SPDDockIcon(m.playing ? 1 : 0, 36) forState:UIControlStateNormal];
+    UIImage *a = m.artwork;
+    if ((a != _shown || !_ring.image) && _ringSide > 1) {
+        _shown = a;
+        _ring.image = SPDDockImg(a, _ringSide, _ringSide / 2, cRing);
+        [_cover setImage:SPDDockImg(a, _coverSide, 14, nil) forState:UIControlStateNormal];
+    }
+    [self tick];
+}
+
+- (void)tick {
+    SPDMedia *m = [SPDMedia shared];
+    if (!_drag) _slider.value = [m elapsed];
+    _cur.text = SPDDockFmt(_drag ? _slider.value : [m elapsed]);
+}
+
+- (void)onPrev { [[SPDMedia shared] previous]; }
+- (void)onPlay { [[SPDMedia shared] togglePlayPause]; }
+- (void)onNext { [[SPDMedia shared] next]; }
+- (void)sDown { _drag = YES; }
+- (void)sChg { _cur.text = SPDDockFmt(_slider.value); }
+- (void)sUp { _drag = NO; [[SPDMedia shared] seekTo:_slider.value]; }
+@end
 
 #pragma mark - Manager
 
@@ -133,11 +346,13 @@ static SPDPanel *sPanel;
 static UIButton *sHandle;
 static NSHashTable *sPlayers;                 // container VC dang hien
 static __weak UIViewController *sCarousel;    // carousel anh bia cua Spotify
-static BOOL sAuto, sDumped, sRootHid;
+static BOOL sAuto, sDumped, sRootHid, sDockRoot;
 static NSMapTable *sSeen;                     // anh -> cac bai da thay (phat hien placeholder)
 static NSHashTable *sBlack;                   // anh placeholder
 static SPDBackground *sGBG;                   // nen tuy chinh nam duoi toan bo window
 static NSString *sGSig;
+static __weak UIWindow *sGHost;               // window dang giu nen
+static SPDDockView *sDock;
 
 @implementation SPDOverlay
 
@@ -149,8 +364,10 @@ static NSString *sGSig;
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:mq usingBlock:ens];
     [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:mq usingBlock:ens];
     [nc addObserverForName:SPDPrefsChangedNotification object:nil queue:mq usingBlock:ens];
+    [nc addObserverForName:SPDTrackChangedNotification object:nil queue:mq usingBlock:ens];
     [nc addObserverForName:UIApplicationDidChangeStatusBarOrientationNotification object:nil queue:mq usingBlock:^(NSNotification *n) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self relayout]; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self relayout]; });
     }];
     [nc addObserverForName:SPDTrackChangedNotification object:nil queue:mq usingBlock:^(NSNotification *n) { [self scheduleHarvests]; }];
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(ensure) userInfo:nil repeats:YES];
@@ -176,13 +393,18 @@ static NSString *sGSig;
     if (!sGBG) {
         if (!want) return;
         sGBG = [[SPDBackground alloc] initWithHost:w.layer above:nil];
+        sGHost = w;
         sGSig = nil;
+    } else if (sGHost != w) {      // window thay doi (vd sau man hinh khoi dong): chuyen nen sang window moi
+        sGHost = w;
+        [sGBG setFrame:w.bounds];
+        [sGBG rehost:w.layer];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"SPDBackgroundChanged" object:nil];
     }
     NSString *sig = [NSString stringWithFormat:@"%d|%ld|%ld", want, (long)[SPDPrefs intForKey:SPD_K_BGVER], (long)[SPDPrefs intForKey:SPD_K_BGDIM]];
     [sGBG setFrame:w.bounds];
     if (![sig isEqualToString:sGSig]) {
         sGSig = sig;
-        [sGBG setFrame:w.bounds];
         [sGBG reload];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"SPDBackgroundChanged" object:nil];
     }
@@ -194,6 +416,29 @@ static NSString *sGSig;
         if (now - last > 0.6) {
             last = now;
             for (UIView *s in w.subviews) SPDClear(s, 0);
+        }
+    }
+}
+
+// Cot Now Playing ben phai (Desktop, iPad ngang): thu hep giao dien Spotify de nhuong cho
++ (void)syncDock:(UIWindow *)w {
+    UIView *rv = w.rootViewController.view;
+    CGFloat W = w.bounds.size.width, H = w.bounds.size.height;
+    BOOL want = [SPDPrefs uiStyle] == 1 && W >= 900 && !sPanel.superview &&
+                !w.rootViewController.presentedViewController && [SPDMedia shared].title.length > 0;
+    if (want) {
+        if (!sDock) sDock = [[SPDDockView alloc] initWithFrame:CGRectZero];
+        CGRect df = CGRectMake(W - kDockW, 0, kDockW, H);
+        if (!CGRectEqualToRect(sDock.frame, df)) sDock.frame = df;
+        if (sDock.superview != w) [w addSubview:sDock];
+        CGRect rf = CGRectMake(0, 0, W - kDockW, H);
+        if (rv && !CGRectEqualToRect(rv.frame, rf)) rv.frame = rf;
+        sDockRoot = YES;
+    } else {
+        if (sDock.superview) [sDock removeFromSuperview];
+        if (sDockRoot) {
+            sDockRoot = NO;
+            if (rv) rv.frame = w.bounds;
         }
     }
 }
@@ -210,6 +455,7 @@ static NSString *sGSig;
     UIWindow *w = [self hostWindow];
     if (!w) return;
     [self syncBackground:w];
+    [self syncDock:w];
     if (sRootHid && !sPanel.superview) [self setRootHidden:NO];
     BOOL moved = NO;
     if ([SPDPrefs boolForKey:SPD_K_HANDLE]) {
@@ -282,7 +528,7 @@ static NSString *sGSig;
     if (restore) [self setPlayersAlpha:1];
     [self setRootHidden:NO];
     if (!sPanel.superview) return;
-    void (^done)(void) = ^{ [sPanel removeFromSuperview]; [sPanel setActive:NO]; };
+    void (^done)(void) = ^{ [sPanel removeFromSuperview]; [sPanel setActive:NO]; [self ensure]; };
     if (anim) {
         [UIView animateWithDuration:.2 animations:^{ sPanel.alpha = 0; } completion:^(BOOL f) {
             if (sPanel.alpha < 0.01) done();
@@ -299,6 +545,8 @@ static NSString *sGSig;
 + (void)relayout {
     UIView *w = sPanel.superview;
     if (w) sPanel.frame = w.bounds;
+    UIWindow *hw = [self hostWindow];
+    if (hw) [self syncDock:hw];
     UIView *h = sHandle.superview;
     if (h) {
         CGRect b = h.bounds; CGPoint c = sHandle.center;
@@ -413,8 +661,7 @@ static NSString *sGSig;
 
 #pragma mark Spotify settings integration
 
-// Mo trang cai dat Spitide dang modal toan man hinh voi thanh dieu huong rieng (nut quay lai + Xong),
-// nen doi tab / thao tac cua Spotify khong con lam trang bien mat.
+// Mo trang cai dat Spitide dang modal toan man hinh voi thanh dieu huong rieng (nut quay lai + Xong)
 + (void)openSettings:(UIButton *)b {
     UIViewController *top = [self hostWindow].rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
@@ -465,7 +712,6 @@ static NSString *sGSig;
         NSString *l = n.lowercaseString;
         if ([l rangeOfString:@"play"].location != NSNotFound || [l rangeOfString:@"setting"].location != NSNotFound) SPDLogClass(n);
     }
-    // Spotify co the dung lai footer khi doi tab/quay lai: gan lai dong Spitide moi lan man hinh Settings hien
     if ((e == 1 || e == 2) && [n isEqualToString:kSettingsRoot]) {
         [self injectSettings:vc attempt:0];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self injectSettings:vc attempt:5]; });
