@@ -8,6 +8,7 @@
 #import "SPDBackground.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static NSString *const kContainerClass = @"SPTNowPlayingContainerViewController";
 static NSString *const kCarouselClass  = @"SPTNowPlayingCarouselAreaViewController";
@@ -16,6 +17,10 @@ static NSString *const kSettingsRoot   = @"RootSettingsViewController";
 static const NSInteger kRowTag = 0x5DEC;
 static const CGFloat kDockW = 300;
 static const CGFloat kSideW = 230;
+
+// Trang thai chung
+static CGFloat sBarsBase = -1;                // chieu cao thanh tab Spotify (do luc bat khung Desktop)
+static const void *sStaleBar;                 // anh bia o mini-player cua bai truoc (khong dung)
 
 @interface SPDMedia (SPDUI)
 - (void)spd_setArtworkFromUI:(UIImage *)img;
@@ -41,7 +46,7 @@ static void SPDLogClass(NSString *n) {
     [[old stringByAppendingFormat:@"%@\n", n] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
-// Nhat ky khung Desktop (tab Spotify tim thay gi): Documents/Spitide-shell-log.txt
+// Nhat ky khung Desktop: Documents/Spitide-shell-log.txt
 static void SPDShellLog(NSString *s) {
     NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSString *p = [dir stringByAppendingPathComponent:[SPD_NAME stringByAppendingString:@"-shell-log.txt"]];
@@ -67,6 +72,25 @@ static void SPDCollect(UIView *v, UIView *root, NSMutableArray *out) {
             }
         }
         SPDCollect(s, root, out);
+    }
+}
+
+// Anh nho (mini-player): 28..160pt, vuong
+static void SPDCollectSmall(UIView *v, NSMutableArray *out, int d) {
+    if (d > 20) return;
+    for (UIView *s in v.subviews) {
+        CGSize z = s.bounds.size;
+        if (z.width >= 28 && z.width <= 160 && fabs(z.width - z.height) < z.width * 0.2) {
+            UIImage *img = nil;
+            if ([s isKindOfClass:[UIImageView class]]) img = ((UIImageView *)s).image;
+            else {
+                id c = s.layer.contents;
+                if (c && CFGetTypeID((__bridge CFTypeRef)c) == CGImageGetTypeID())
+                    img = [UIImage imageWithCGImage:(__bridge CGImageRef)c];
+            }
+            if (img && img.CGImage && img.size.width >= 20) [out addObject:img];
+        }
+        SPDCollectSmall(s, out, d + 1);
     }
 }
 
@@ -152,61 +176,81 @@ static void SPDRoundArt(UIView *v, int depth) {
     }
 }
 
-#pragma mark - Tab bar cua Spotify (de thanh ben trai dieu khien)
+#pragma mark - Tab bar cua Spotify: tim theo chu (nhan) o day man hinh, bam bang hit-test
 
-static void SPDGatherControls(UIView *v, int d, NSMutableArray *out) {
+static void SPDGatherLabels(UIView *v, int d, NSMutableArray *out) {
     for (UIView *s in v.subviews) {
-        if ([s isKindOfClass:[UIControl class]] && s.bounds.size.width < 400 && s.bounds.size.height < 120) [out addObject:s];
-        if (d < 6) SPDGatherControls(s, d + 1, out);
+        if (s.hidden || s.alpha < 0.05) continue;
+        if ([s isKindOfClass:[UILabel class]] && ((UILabel *)s).text.length) [out addObject:s];
+        if (d < 16) SPDGatherLabels(s, d + 1, out);
     }
 }
 
-static void SPDFindTabBars(UIView *v, int d, NSMutableArray *out) {
-    for (UIView *s in v.subviews) {
-        NSString *cn = NSStringFromClass([s class]).lowercaseString;
-        if ([cn rangeOfString:@"tabbar"].location != NSNotFound && ![cn hasSuffix:@"controller"]) { [out addObject:s]; continue; }
-        if (d < 8) SPDFindTabBars(s, d + 1, out);
-    }
+static CGFloat SPDLum(UIColor *c) {
+    CGFloat r = 1, g = 1, b = 1, a = 1;
+    [c getRed:&r green:&g blue:&b alpha:&a];
+    return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-static CGFloat SPDWinX(UIView *v) { return [v convertRect:v.bounds toView:nil].origin.x; }
-static CGFloat SPDWinY(UIView *v) { return [v convertRect:v.bounds toView:nil].origin.y; }
-
-static NSArray *SPDTabControls(UIWindow *w) {
+// Cac nhan chu cua thanh tab (nam o ~65pt cuoi cua root view), sap theo x
+static NSArray *SPDTabLabels(UIWindow *w) {
     UIView *rv = w.rootViewController.view;
     if (!rv) return @[];
-    NSMutableArray *bars = [NSMutableArray array];
-    SPDFindTabBars(rv, 0, bars);
-    for (UIView *b in bars) {
-        NSMutableArray *c = [NSMutableArray array];
-        SPDGatherControls(b, 0, c);
-        if (c.count >= 3) {
-            [c sortUsingComparator:^NSComparisonResult(UIView *a, UIView *bb) { return SPDWinX(a) < SPDWinX(bb) ? NSOrderedAscending : NSOrderedDescending; }];
-            return c;
-        }
-    }
-    // Du phong: nhom control nam thap nhat man hinh (thanh tab o day)
+    CGFloat bars = sBarsBase > 0 ? sBarsBase : 65;
     NSMutableArray *all = [NSMutableArray array];
-    SPDGatherControls(rv, 0, all);
-    CGFloat maxY = -1;
-    for (UIView *c in all) if (!c.hidden) maxY = MAX(maxY, SPDWinY(c));
-    NSMutableArray *low = [NSMutableArray array];
-    for (UIView *c in all) if (!c.hidden && SPDWinY(c) >= maxY - 8) [low addObject:c];
-    if (low.count >= 3 && low.count <= 6) {
-        [low sortUsingComparator:^NSComparisonResult(UIView *a, UIView *bb) { return SPDWinX(a) < SPDWinX(bb) ? NSOrderedAscending : NSOrderedDescending; }];
-        return low;
+    SPDGatherLabels(rv, 0, all);
+    CGFloat rvH = rv.bounds.size.height;
+    NSMutableArray *tabs = [NSMutableArray array];
+    for (UILabel *l in all) {
+        CGRect r = [l convertRect:l.bounds toView:rv];
+        if (r.origin.y >= rvH - bars - 2 && r.size.width < 300) [tabs addObject:l];
     }
-    return @[];
+    if (tabs.count < 3 || tabs.count > 8) return @[];
+    [tabs sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        return [a convertRect:a.bounds toView:rv].origin.x < [b convertRect:b.bounds toView:rv].origin.x ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    return tabs;
 }
 
-static NSString *SPDTabTitle(UIControl *c, NSInteger i) {
-    NSString *t = c.accessibilityLabel;
-    if (t.length) return t;
-    if ([c isKindOfClass:[UIButton class]]) { t = [(UIButton *)c titleForState:UIControlStateNormal]; if (t.length) return t; }
-    UILabel *l = SPDFirstLabel(c);
-    if (l.text.length) return l.text;
-    NSArray *d = @[ @"Duyệt tìm", @"Tìm kiếm", @"Radio", @"Nhạc của bạn" ];
-    return d[i % d.count];
+// Kich hoat tap gesture bang cach goi truc tiep target/action cua no
+static BOOL SPDFire(UIGestureRecognizer *g) {
+    BOOL fired = NO;
+    @try {
+        id targets = [g valueForKey:@"targets"];
+        if (![targets isKindOfClass:[NSArray class]]) return NO;
+        @try { [g setValue:@(UIGestureRecognizerStateEnded) forKey:@"state"]; } @catch (NSException *e) {}
+        for (id t in targets) {
+            Ivar ivT = class_getInstanceVariable([t class], "_target");
+            Ivar ivA = class_getInstanceVariable([t class], "_action");
+            if (!ivT || !ivA) continue;
+            id tgt = object_getIvar(t, ivT);
+            SEL sel = *(SEL *)((char *)(__bridge void *)t + ivar_getOffset(ivA));
+            if (!tgt || !sel) continue;
+            ((void (*)(id, SEL, id))objc_msgSend)(tgt, sel, g);
+            fired = YES;
+        }
+    } @catch (NSException *e) { SPDShellLog([NSString stringWithFormat:@"SPDFire loi: %@", e]); }
+    return fired;
+}
+
+static BOOL SPDTapLabel(UIView *label, UIWindow *w) {
+    UIView *rv = w.rootViewController.view;
+    if (!rv) return NO;
+    CGRect r = [label convertRect:label.bounds toView:rv];
+    CGPoint p = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+    UIView *hit = [rv hitTest:p withEvent:nil];
+    SPDShellLog([NSString stringWithFormat:@"tap '%@' at %@ hit=%@ chain=%@", ((UILabel *)label).text, NSStringFromCGPoint(p), NSStringFromClass([hit class]),
+                 ({ NSMutableArray *c = [NSMutableArray array]; for (UIView *v = hit; v && c.count < 6; v = v.superview) [c addObject:NSStringFromClass([v class])]; c; })]);
+    for (UIView *v = hit; v && v != rv.superview; v = v.superview) {
+        if ([v isKindOfClass:[UIControl class]] && ((UIControl *)v).enabled) {
+            [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return YES;
+        }
+        for (UIGestureRecognizer *g in v.gestureRecognizers) {
+            if ([g isKindOfClass:[UITapGestureRecognizer class]] && g.enabled && SPDFire(g)) return YES;
+        }
+    }
+    return NO;
 }
 
 #pragma mark - Dock (cot Now Playing ben phai, kieu Spotify desktop)
@@ -352,7 +396,7 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
         _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         _timer.tolerance = 0.2;
         [self refresh];
-    }
+    } else [_ring.layer removeAnimationForKey:@"spin"];
 }
 
 - (void)layoutSubviews {
@@ -376,9 +420,38 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
     if (fabs(rs - _ringSide) > 1 || fabs(cs - _coverSide) > 1) { _ringSide = rs; _coverSide = cs; _shown = nil; [self refresh]; }
 }
 
+// Anh tron xoay (theo cai dat "Xoay anh bia khi phat")
+- (void)updateSpin {
+    CALayer *l = _ring.layer;
+    BOOL want = [SPDPrefs boolForKey:SPD_K_SPIN];
+    if (!want) {
+        [l removeAnimationForKey:@"spin"];
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        return;
+    }
+    if (![l animationForKey:@"spin"]) {
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        a.fromValue = @0; a.toValue = @(M_PI * 2);
+        a.duration = 16; a.repeatCount = HUGE_VALF;
+        a.removedOnCompletion = NO;
+        [l addAnimation:a forKey:@"spin"];
+    }
+    BOOL playing = [SPDMedia shared].playing;
+    if (!playing && l.speed != 0) {
+        CFTimeInterval t = [l convertTime:CACurrentMediaTime() fromLayer:nil];
+        l.speed = 0; l.timeOffset = t;
+    } else if (playing && l.speed == 0) {
+        CFTimeInterval p = l.timeOffset;
+        l.speed = 1; l.timeOffset = 0; l.beginTime = 0;
+        l.beginTime = [l convertTime:CACurrentMediaTime() fromLayer:nil] - p;
+    }
+}
+
 - (void)refresh {
     if (!self.window) return;
     SPDMedia *m = [SPDMedia shared];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:[SPDOverlay bgEnabled] ? .16 : .38];
     UIColor *w = [UIColor whiteColor];
     UIColor *cText = [SPDPrefs colorForKey:SPD_K_CTEXT fallback:w], *cBtn = [SPDPrefs colorForKey:SPD_K_CBTN fallback:w];
     UIColor *cSl = [SPDPrefs colorForKey:SPD_K_CSLIDER fallback:w], *cRing = [SPDPrefs colorForKey:SPD_K_CRING fallback:[UIColor colorWithWhite:1 alpha:.9]];
@@ -406,6 +479,7 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
         _ring.image = SPDDockImg(a, _ringSide, _ringSide / 2, cRing);
         [_cover setImage:SPDDockImg(a, _coverSide, 14, nil) forState:UIControlStateNormal];
     }
+    [self updateSpin];
     [self tick];
 }
 
@@ -500,9 +574,10 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
 
 - (void)refresh {
     if (!self.window) return;
-    NSArray *c = SPDTabControls(self.window);
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:[SPDOverlay bgEnabled] ? .16 : .38];
+    NSArray *labels = SPDTabLabels(self.window);
     NSMutableArray *t = [NSMutableArray array];
-    for (NSUInteger i = 0; i < c.count; i++) [t addObject:SPDTabTitle(c[i], (NSInteger)i)];
+    for (UILabel *l in labels) [t addObject:l.text];
     if (![t isEqualToArray:_titles]) {
         _titles = t;
         for (UIButton *b in _rows) [b removeFromSuperview];
@@ -513,11 +588,18 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
             [b setTitle:t[i] forState:UIControlStateNormal];
             [_rows addObject:b];
         }
-        SPDShellLog([NSString stringWithFormat:@"tab controls=%lu titles=%@ classes=%@", (unsigned long)c.count, t,
-                     [[c valueForKeyPath:@"class"] description]]);
+        SPDShellLog([NSString stringWithFormat:@"tab labels=%@", t]);
         [self setNeedsLayout];
     }
-    for (NSUInteger i = 0; i < c.count; i++) if (((UIControl *)c[i]).selected) _sel = (NSInteger)i;
+    // Tab dang chon: nhan sang nhat
+    if (labels.count) {
+        CGFloat best = -1, second = -1; NSInteger bi = -1;
+        for (NSUInteger i = 0; i < labels.count; i++) {
+            CGFloat l = SPDLum(((UILabel *)labels[i]).textColor);
+            if (l > best) { second = best; best = l; bi = (NSInteger)i; } else if (l > second) second = l;
+        }
+        if (bi >= 0 && best - second > 0.1) _sel = bi;
+    }
     UIColor *acc = [SPDPrefs colorForKey:SPD_K_CHI fallback:[UIColor colorWithRed:0.12 green:0.73 blue:0.33 alpha:1]];
     _logo.font = [SPDPrefs fontForKey:SPD_K_FTITLE size:24 bold:YES];
     _logo.textColor = acc;
@@ -527,12 +609,13 @@ static UIImage *SPDDockThumb(CGFloat d, UIColor *c) {
 }
 
 - (void)onItem:(UIButton *)b {
-    NSArray *c = SPDTabControls(self.window);
-    if (b.tag < (NSInteger)c.count) {
-        [(UIControl *)c[b.tag] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    NSArray *labels = SPDTabLabels(self.window);
+    if (b.tag < (NSInteger)labels.count) {
+        BOOL ok = SPDTapLabel(labels[b.tag], self.window);
+        if (!ok) SPDShellLog(@"onItem: khong kich hoat duoc tab");
         _sel = b.tag;
         [self refresh];
-    } else SPDShellLog(@"onItem: khong tim thay control tab");
+    } else SPDShellLog(@"onItem: khong tim thay nhan tab");
 }
 - (void)onLyr { [SPDOverlay userToggle]; }
 - (void)onSet { [SPDOverlay openSettings:nil]; }
@@ -545,7 +628,6 @@ static UIButton *sHandle;
 static NSHashTable *sPlayers;                 // container VC dang hien
 static __weak UIViewController *sCarousel;    // carousel anh bia cua Spotify
 static BOOL sAuto, sDumped, sRootHid, sShellRoot;
-static CGFloat sBarsBase = -1;                // chieu cao thanh tab Spotify (do luc bat khung Desktop)
 static NSMapTable *sSeen;                     // anh -> cac bai da thay (phat hien placeholder)
 static NSHashTable *sBlack;                   // anh placeholder
 static SPDBackground *sGBG;                   // nen tuy chinh nam duoi toan bo window
@@ -556,7 +638,30 @@ static SPDSideView *sSide;
 
 @implementation SPDOverlay
 
+// Neu app bi thoat dot ngot 2 lan lien tiep ngay sau khi mo -> tu tat nen tuy chinh + khung Desktop (che do an toan)
++ (void)crashGuard {
+    NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
+    NSInteger crashes = [u boolForKey:@"SPD_booting"] ? [u integerForKey:@"SPD_crashes"] + 1 : 0;
+    if (crashes >= 2) {
+        crashes = 0;
+        [SPDPrefs setBool:NO forKey:SPD_K_BG];
+        [SPDPrefs setInt:0 forKey:SPD_K_UI];
+        SPDShellLog(@"CHE DO AN TOAN: app thoat dot ngot 2 lan -> tat nen tuy chinh va chuyen Classic");
+    }
+    [u setInteger:crashes forKey:@"SPD_crashes"];
+    [u setBool:YES forKey:@"SPD_booting"];
+    [u synchronize];
+    void (^ok)(NSNotification *) = ^(NSNotification *n) {
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        [d setBool:NO forKey:@"SPD_booting"];
+        [d synchronize];
+    };
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:ok];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ ok(nil); });
+}
+
 + (void)bootstrap {
+    [self crashGuard];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
     void (^ens)(NSNotification *) = ^(NSNotification *n) { [self ensure]; };
@@ -568,13 +673,29 @@ static SPDSideView *sSide;
         dispatch_async(dispatch_get_main_queue(), ^{ [self relayout]; });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self relayout]; });
     }];
-    [nc addObserverForName:SPDTrackChangedNotification object:nil queue:mq usingBlock:^(NSNotification *n) { [self scheduleHarvests]; [self ensure]; }];
+    [nc addObserverForName:SPDTrackChangedNotification object:nil queue:mq usingBlock:^(NSNotification *n) {
+        static BOOL had;
+        if (had) { UIImage *b = [self barImage]; sStaleBar = b.CGImage; }   // anh o mini-player luc nay la cua bai TRUOC
+        had = YES;
+        [self scheduleHarvests];
+        [self ensure];
+    }];
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(ensure) userInfo:nil repeats:YES];
     t.tolerance = 0.5;
+    // Khung Desktop phan ung nhanh khi mo/dong man hinh modal
+    NSTimer *t2 = [NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(shellTick) userInfo:nil repeats:YES];
+    t2.tolerance = 0.1;
 }
 
++ (void)shellTick {
+    UIWindow *w = [self hostWindow];
+    if (w) [self syncShell:w];
+}
+
+// Cua so chinh cua Spotify (tranh nham sang cua so cua picker/ban phim/alert)
 + (UIWindow *)hostWindow {
     UIApplication *a = [UIApplication sharedApplication];
+    for (UIWindow *x in a.windows) if (!x.hidden && [NSStringFromClass([x class]) isEqualToString:@"SPTMainWindow"]) return x;
     UIWindow *w = a.keyWindow;
     if (w && w.windowLevel == UIWindowLevelNormal && !w.hidden) return w;
     for (UIWindow *x in a.windows) if (x.windowLevel == UIWindowLevelNormal && !x.hidden) return x;
@@ -594,7 +715,7 @@ static SPDSideView *sSide;
         sGBG = [[SPDBackground alloc] initWithHost:w.layer above:nil];
         sGHost = w;
         sGSig = nil;
-    } else if (sGHost != w) {      // window thay doi (vd sau man hinh khoi dong): chuyen nen sang window moi
+    } else if (sGHost != w) {      // window chinh thay doi: chuyen nen sang window moi
         sGHost = w;
         [sGBG setFrame:w.bounds];
         [sGBG rehost:w.layer];
@@ -677,11 +798,39 @@ static SPDSideView *sSide;
     else if (sRootHid) { rv.hidden = NO; sRootHid = NO; }
 }
 
+#pragma mark Artwork tu mini-player
+
++ (UIImage *)barImage {
+    UIViewController *vc = SPDFindChild([self hostWindow].rootViewController, @"SPTNowPlayingBarContainerViewController");
+    if (!vc.isViewLoaded) return nil;
+    NSMutableArray *imgs = [NSMutableArray array];
+    SPDCollectSmall(vc.view, imgs, 0);
+    UIImage *best = nil;
+    CGFloat ba = 0;
+    for (UIImage *i in imgs) {
+        CGFloat a = i.size.width * i.scale * i.size.height * i.scale;
+        if (a > ba) { ba = a; best = i; }
+    }
+    return best;
+}
+
+// Neu chua co anh bia (Spotify khong dua qua NowPlaying) lay tu mini-player
++ (void)harvestBar {
+    SPDMedia *m = [SPDMedia shared];
+    if (m.artwork || !m.title.length) return;
+    UIImage *img = [self barImage];
+    if (!img || img.CGImage == sStaleBar) return;
+    [m spd_setArtworkFromUI:img];
+}
+
++ (void)refreshShell { [self ensure]; }
+
 + (void)ensure {
     UIWindow *w = [self hostWindow];
     if (!w) return;
     [self syncBackground:w];
     [self syncShell:w];
+    [self harvestBar];
     if (sRootHid && !sPanel.superview) [self setRootHidden:NO];
     BOOL moved = NO;
     if ([SPDPrefs boolForKey:SPD_K_HANDLE]) {
@@ -842,7 +991,7 @@ static SPDSideView *sSide;
 
 + (void)scheduleHarvests {
     for (NSNumber *d in @[ @0.3, @1.0, @2.2, @4.5 ])
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self harvestArtwork]; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self harvestArtwork]; [self harvestBar]; });
 }
 
 + (void)harvestArtwork {
@@ -892,6 +1041,7 @@ static SPDSideView *sSide;
     UIViewController *top = [self hostWindow].rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
     [SPDSettingsViewController presentFromViewController:top];
+    [self refreshShell];       // thanh trai/phai an ngay, khong cho timer
 }
 
 // Them 1 dong ten tweak y het cac dong khac (Tai khoan, Phat lai, ...) cuoi man hinh Cai dat cua Spotify.
